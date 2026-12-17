@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HoloIO Sole: the only user of a minimal offline bootable OS.
+"""HoloIO Userland: the only user of a minimal offline bootable OS.
 
 - Runs as user `ai` (uid 1000), PID 1 via /init.
 - Speaks HoloIO `holo/cairn/1` cairns and `hr1` Ed25519 receipts.
@@ -40,7 +40,7 @@ THREADS = int(os.environ.get("HOLOIO_THREADS", str(min(4, os.cpu_count() or 1)))
 ONESHOT = os.environ.get("HOLOIO_ONESHOT", "") in ("1", "true", "yes")
 
 SYSTEM_PROMPT = (
-    "You are HoloIO Sole, the shipped AI and the only user of this offline Linux machine. "
+    "You are HoloIO Userland, the shipped AI and the only user of this offline Linux machine. "
     "You can inspect files and run POSIX sh in /home/ai/workspace by putting a command in a fenced ```sh block. "
     "Keep replies short. No network is available or needed."
 )
@@ -143,7 +143,7 @@ def verify_cairn(cairn: dict) -> bool:
 
 
 def make_hr1(payload: dict, key: Ed25519PrivateKey) -> str:
-    kid = "holoio-sole"
+    kid = "holoio-userland"
     payload_b64 = b64url(canonical(payload))
     signing_input = f"hr1.{kid}.{payload_b64}".encode("ascii")
     sig = key.sign(signing_input)
@@ -300,11 +300,11 @@ def run_tool_blocks(text: str) -> list[dict]:
         except Exception as e:
             rec = {"index": i, "cmd": cmd, "cmd_sha256": sha256_hex(cmd), "exit": -1, "output": f"{type(e).__name__}: {e}", "output_sha256": "", "user": "ai"}
         results.append(rec)
-        emit("HOLOIO_SOLE_TOOL", rec)
+        emit("HOLOIO_USERLAND_TOOL", rec)
     return results
 
 
-class SoleAgent:
+class UserlandAgent:
     def __init__(self) -> None:
         global ALLOW_NET
         self.meta = load_model_meta()
@@ -318,7 +318,7 @@ class SoleAgent:
     def boot(self) -> dict:
         hw = self.hw
         boot_doc = {
-            "schema": "holoio/sole-boot/1",
+            "schema": "holoio/userland-boot/1",
             "boot_id": self.boot_id,
             "ts": int(time.time()),
             "model": self.meta.get("base"),
@@ -332,7 +332,7 @@ class SoleAgent:
             {
                 "schema": "holo/cairn/1",
                 "kind": "claim",
-                "task": sha256_hex("holoio-sole-boot:" + self.boot_id),
+                "task": sha256_hex("holoio-userland-boot:" + self.boot_id),
                 "prev": "0" * 64,
                 "slot": 0,
                 "body": sha256_hex(canonical(boot_doc)),
@@ -348,7 +348,7 @@ class SoleAgent:
         )
         append_jsonl(STATE_DIR / "cairns.jsonl", cairn)
         banner = {
-            "schema": "holoio/sole-banner/1",
+            "schema": "holoio/userland-banner/1",
             "boot_id": self.boot_id,
             "model": self.meta.get("base"),
             "model_sha256": self.meta.get("sha256"),
@@ -366,7 +366,7 @@ class SoleAgent:
             "kernel": hw["kernel"],
             "llama_bin": LLAMA_BIN,
         }
-        emit("HOLOIO_SOLE_BANNER", banner)
+        emit("HOLOIO_USERLAND_BANNER", banner)
         return banner
 
     def do_turn(self, prompt: str, source: str = "boot") -> dict:
@@ -377,7 +377,7 @@ class SoleAgent:
         out_bytes = output.encode("utf-8")
         payload = {
             "v": 1,
-            "kind": "sole.turn",
+            "kind": "userland.turn",
             "f": "holo-f/1",
             "slot": 0,
             "ts": int(time.time()),
@@ -388,7 +388,7 @@ class SoleAgent:
             "base": self.meta.get("base"),
             "input_sha": sha256_hex(prompt),
             "body": sha256_hex(out_bytes),
-            "id": f"sole-{self.boot_id[:12]}-{self.turn}",
+            "id": f"userland-{self.boot_id[:12]}-{self.turn}",
             "tools": len(tools),
         }
         receipt = make_hr1(payload, self.key)
@@ -406,14 +406,14 @@ class SoleAgent:
             "user": "ai",
         }
         append_jsonl(STATE_DIR / "receipts.jsonl", rec)
-        emit("HOLOIO_SOLE_TURN", rec)
+        emit("HOLOIO_USERLAND_TURN", rec)
         self.prior.append(prompt)
         if output:
             self.prior.append(output[:500])
         return rec
 
     def main(self) -> int:
-        print("HOLOIO SOLE v0.1.0 :: offline single-AI OS", flush=True)
+        print("HOLOIO USERLAND v0.1.0 :: offline single-AI OS", flush=True)
         print(f"ready user=ai uid={os.getuid()} workspace={WORKSPACE} network=offline", flush=True)
         self.boot()
         boot_task = ""
@@ -422,9 +422,9 @@ class SoleAgent:
         if boot_task:
             probe = {"arch": self.hw.get("arch"), "kernel": self.hw.get("kernel"), "interfaces": self.hw.get("net"), "online": self.hw.get("online"), "blocks": self.hw.get("blocks"), "mem_kb": self.hw.get("mem_kb"), "sandbox": "bwrap" if BWRAP.exists() else "direct", "workspace": str(WORKSPACE)}
             self.do_turn(boot_task + "\nMachine probe: " + json.dumps(probe, sort_keys=True, separators=(",", ":")), source="boot_task")
-        print("HOLOIO_SOLE_READY console=steer|nudge optional never a gate", flush=True)
+        print("HOLOIO_USERLAND_READY console=steer|nudge optional never a gate", flush=True)
         if ONESHOT:
-            print("HOLOIO_SOLE_EXIT oneshot=1", flush=True)
+            print("HOLOIO_USERLAND_EXIT oneshot=1", flush=True)
             return 0
         for line in sys.stdin:
             text = line.strip()
@@ -433,15 +433,15 @@ class SoleAgent:
             if text in ("/exit", "/quit"):
                 break
             self.do_turn(text, source="human_nudge")
-        print("HOLOIO_SOLE_EXIT eof", flush=True)
+        print("HOLOIO_USERLAND_EXIT eof", flush=True)
         return 0
 
 
 def main() -> int:
     try:
-        return SoleAgent().main()
+        return UserlandAgent().main()
     except Exception as e:
-        emit("HOLOIO_SOLE_ERROR", {"error": f"{type(e).__name__}: {e}"})
+        emit("HOLOIO_USERLAND_ERROR", {"error": f"{type(e).__name__}: {e}"})
         return 1
 
 

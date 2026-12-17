@@ -1,4 +1,4 @@
-name: build-sole-containers
+name: build-userland-containers
 
 on:
   push:
@@ -47,7 +47,7 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           push: true
-          tags: ghcr.io/staccdotsol/holoio-sole:qwen3.5-0.8b-abliterated-${{ matrix.suffix }}
+          tags: ghcr.io/staccdotsol/holoio-userland:qwen3.5-0.8b-abliterated-${{ matrix.suffix }}
           build-args: |
             BASE_ID=qwen3.5-0.8b-abliterated
             BASE_NAME=Qwen3.5-0.8B abliterated
@@ -65,7 +65,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Create multiarch manifest (amd64 + arm64)
         run: |
-          BASE=ghcr.io/staccdotsol/holoio-sole
+          BASE=ghcr.io/staccdotsol/holoio-userland
           TAGS="-t ${BASE}:qwen3.5-0.8b-abliterated -t ${BASE}:latest -t ${BASE}:edge"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then TAGS="${TAGS} -t ${BASE}:${GITHUB_REF_NAME}"; fi
           docker buildx imagetools create $TAGS \
@@ -111,7 +111,7 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           push: true
-          tags: ghcr.io/staccdotsol/holoio-sole:qwen3.5-0.8b-abliterated-${{ matrix.suffix }}
+          tags: ghcr.io/staccdotsol/holoio-userland:qwen3.5-0.8b-abliterated-${{ matrix.suffix }}
           build-args: |
             BASE_ID=qwen3.5-0.8b-abliterated
             BASE_NAME=Qwen3.5-0.8B abliterated

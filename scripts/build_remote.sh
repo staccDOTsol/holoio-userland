@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build HoloIO Sole on a Linux x86_64 builder (chi-1): Alpine rootfs, llama.cpp
+# Build HoloIO Userland on a Linux x86_64 builder (chi-1): Alpine rootfs, llama.cpp
 # (built inside Alpine/musl), pinned abliterated model, initramfs, GRUB ISO,
 # container rootfs tar, and E2E QEMU boot logs.
 set -euo pipefail
 
-REPO="${1:-/tmp/holoio-sole-src}"
-B="${2:-/tmp/holoio-sole-build}"
-OUT="${3:-/tmp/holoio-sole-out}"
+REPO="${1:-/tmp/holoio-userland-src}"
+B="${2:-/tmp/holoio-userland-build}"
+OUT="${3:-/tmp/holoio-userland-out}"
 BASE_ID="qwen3.5-0.8b-abliterated"
 BASE_NAME="Qwen3.5-0.8B abliterated"
 MODEL_FILE="$B/Qwen3.5-0.8B-abliterated.Q4_K_M.gguf"
@@ -21,7 +21,7 @@ echo "$MODEL_SHA  $MODEL_FILE" | sha256sum -c -
 echo "== preparing Alpine chroot build tools"
 [ -e "$ALPINE/dev/null" ] || mknod -m 666 "$ALPINE/dev/null" c 1 3
 cp /etc/resolv.conf "$ALPINE/etc/resolv.conf"
-chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod ethtool pciutils usbutils ca-certificates >/tmp/holoio-sole-chroot-apk.log 2>&1
+chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod ethtool pciutils usbutils ca-certificates >/tmp/holoio-userland-chroot-apk.log 2>&1
 mkdir -p "$ALPINE/src/llama.cpp"
 if [ ! -d "$B/llama.cpp/.git" ]; then
   git clone --depth 1 -q https://github.com/ggml-org/llama.cpp.git "$B/llama.cpp"
@@ -51,7 +51,7 @@ rm -rf "$ROOTFS/var/cache/apk"/* "$ROOTFS/tmp"/* 2>/dev/null || true
 mkdir -p "$ROOTFS/models" "$ROOTFS/etc/holoio" "$ROOTFS/usr/local/bin" "$ROOTFS/var/lib/holoio" "$ROOTFS/home/ai/workspace" "$ROOTFS/tmp" "$ROOTFS/run" "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys"
 install -m 755 "$ALPINE/src/llama.cpp/build/bin/llama-completion" "$ROOTFS/usr/local/bin/llama-completion"
 install -m 644 "$MODEL_FILE" "$ROOTFS/models/model.gguf"
-install -m 755 "$REPO/agent/sole_agent.py" "$ROOTFS/usr/local/bin/sole_agent.py"
+install -m 755 "$REPO/agent/userland_agent.py" "$ROOTFS/usr/local/bin/userland_agent.py"
 install -m 755 "$REPO/rootfs/init" "$ROOTFS/init"
 install -m 644 "$REPO/etc/boot.task" "$ROOTFS/etc/holoio/boot.task"
 install -m 644 "$REPO/etc/passwd" "$ROOTFS/etc/passwd"
@@ -60,7 +60,7 @@ install -m 600 "$REPO/etc/shadow" "$ROOTFS/etc/shadow"
 rm -f "$ROOTFS/sbin/getty" "$ROOTFS/bin/login" "$ROOTFS/etc/securetty" 2>/dev/null || true
 cat > "$ROOTFS/etc/holoio/model.json" <<EOF
 {
-  "schema": "holoio/sole-model/1",
+  "schema": "holoio/userland-model/1",
   "base": "$BASE_NAME",
   "base_id": "$BASE_ID",
   "abliterated": true,
@@ -78,14 +78,14 @@ cp "$ROOTFS/etc/holoio/model.json" "$OUT/model.json"
 mkdir -p "$ROOTFS/home/ai/workspace" "$ROOTFS/var/lib/holoio"
 chown -R 1000:1000 "$ROOTFS/home/ai" "$ROOTFS/var/lib/holoio"
 chmod 700 "$ROOTFS/var/lib/holoio"
-chmod 755 "$ROOTFS/init" "$ROOTFS/usr/local/bin/sole_agent.py" "$ROOTFS/usr/local/bin/llama-completion"
+chmod 755 "$ROOTFS/init" "$ROOTFS/usr/local/bin/userland_agent.py" "$ROOTFS/usr/local/bin/llama-completion"
 # verify binary runtime deps inside the rootfs
 chroot "$ROOTFS" /usr/bin/ldd /usr/local/bin/llama-completion > "$OUT/llama_ldd.txt" 2>&1 || true
 if chroot "$ROOTFS" /bin/sh -c '/usr/local/bin/llama-completion --version' >/dev/null 2>&1; then echo "LLAMA_CHROOT_RUN_OK"; else echo "WARN: llama-completion --version failed in chroot"; cat "$OUT/llama_ldd.txt"; fi
 
 echo "== kernel + initramfs + rootfs tar"
 cp "$ALPINE/boot/vmlinuz-virt" "$OUT/vmlinuz-virt"
-(cd "$ROOTFS" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -1 -c > "$OUT/initramfs-holoio-sole.cpio.gz")
+(cd "$ROOTFS" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -1 -c > "$OUT/initramfs-holoio-userland.cpio.gz")
 tar -C "$ROOTFS" -czf "$OUT/rootfs.tar.gz" .
 
 echo "== GRUB ISO"
@@ -93,17 +93,17 @@ ISO_ROOT="$OUT/iso_root"
 rm -rf "$ISO_ROOT"
 mkdir -p "$ISO_ROOT/boot/grub"
 cp "$OUT/vmlinuz-virt" "$ISO_ROOT/boot/vmlinuz-virt"
-cp "$OUT/initramfs-holoio-sole.cpio.gz" "$ISO_ROOT/boot/initramfs.cpio.gz"
+cp "$OUT/initramfs-holoio-userland.cpio.gz" "$ISO_ROOT/boot/initramfs.cpio.gz"
 cat > "$ISO_ROOT/boot/grub/grub.cfg" <<'EOF'
 set timeout=0
 set default=0
 set timeout_style=hidden
-menuentry "HoloIO Sole" {
+menuentry "HoloIO Userland" {
   linux /boot/vmlinuz-virt console=tty0 console=ttyS0 quiet
   initrd /boot/initramfs.cpio.gz
 }
 EOF
-ISO="$OUT/holoio-sole-${BASE_ID}-amd64.iso"
+ISO="$OUT/holoio-userland-${BASE_ID}-amd64.iso"
 grub-mkrescue -o "$ISO" "$ISO_ROOT" > "$OUT/grub_mkrescue.log" 2>&1
 ls -lh "$OUT" "$ISO"
 
@@ -112,12 +112,12 @@ DIRECT_LOG="$OUT/e2e_direct_serial.log"
 set +e
 timeout 180 qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 2048 -smp 4 \
   -display none -serial file:"$DIRECT_LOG" -monitor none -no-reboot \
-  -kernel "$OUT/vmlinuz-virt" -initrd "$OUT/initramfs-holoio-sole.cpio.gz" \
+  -kernel "$OUT/vmlinuz-virt" -initrd "$OUT/initramfs-holoio-userland.cpio.gz" \
   -append "console=ttyS0 holoio.oneshot=1" > "$OUT/e2e_direct_qemu.log" 2>&1
 DIRECT_RC=$?
 set -e
 echo "direct_rc=$DIRECT_RC"
-grep -E "HOLOIO_SOLE_(BANNER|TURN|READY|EXIT|ERROR)|HOLOIO SOLE" "$DIRECT_LOG" | head -20 || true
+grep -E "HOLOIO_USERLAND_(BANNER|TURN|READY|EXIT|ERROR)|HOLOIO USERLAND" "$DIRECT_LOG" | head -20 || true
 
 echo "== E2E boot: ISO via GRUB + SeaBIOS (KVM)"
 ISO_LOG="$OUT/e2e_iso_serial.log"
@@ -127,15 +127,15 @@ qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 2048 -smp 4 \
   -cdrom "$ISO" -boot d > "$OUT/e2e_iso_qemu.log" 2>&1 &
 QEMU_PID=$!
 for i in $(seq 1 90); do
-  if grep -q "HOLOIO_SOLE_READY" "$ISO_LOG" 2>/dev/null; then break; fi
+  if grep -q "HOLOIO_USERLAND_READY" "$ISO_LOG" 2>/dev/null; then break; fi
   if ! kill -0 $QEMU_PID 2>/dev/null; then break; fi
   sleep 2
 done
 kill $QEMU_PID 2>/dev/null || true
 wait $QEMU_PID 2>/dev/null || true
-grep -E "HOLOIO_SOLE_(BANNER|TURN|READY|EXIT|ERROR)|HOLOIO SOLE" "$ISO_LOG" | head -20 || true
+grep -E "HOLOIO_USERLAND_(BANNER|TURN|READY|EXIT|ERROR)|HOLOIO USERLAND" "$ISO_LOG" | head -20 || true
 
 echo "== checksums"
-(cd "$OUT" && sha256sum vmlinuz-virt initramfs-holoio-sole.cpio.gz rootfs.tar.gz "holoio-sole-${BASE_ID}-amd64.iso" model.json > SHA256SUMS)
+(cd "$OUT" && sha256sum vmlinuz-virt initramfs-holoio-userland.cpio.gz rootfs.tar.gz "holoio-userland-${BASE_ID}-amd64.iso" model.json > SHA256SUMS)
 cat "$OUT/SHA256SUMS"
 echo "BUILD_DONE"

@@ -22,7 +22,7 @@ jobs:
         run: python3 -m pip install --quiet cryptography
       - name: Static checks
         run: |
-          python3 -m py_compile agent/sole_agent.py scripts/verify_receipt.py scripts/e2e_summary.py
+          python3 -m py_compile agent/userland_agent.py scripts/verify_receipt.py scripts/e2e_summary.py
           python3 - <<'PY'
           import json, glob
           for p in glob.glob('bases/*.json'):

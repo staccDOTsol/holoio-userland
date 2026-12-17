@@ -1,5 +1,5 @@
 #!/bin/sh
-# HoloIO Sole init: only user is the shipped AI. No network, no getty, root locked.
+# HoloIO Userland init: only user is the shipped AI. No network, no getty, root locked.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # Mount kernel filesystems only if needed (Docker provides them already).
@@ -42,9 +42,9 @@ export HOLOIO_MODEL_META=/etc/holoio/model.json
 export HOLOIO_BOOT_TASK=/etc/holoio/boot.task
 export HOLOIO_LLAMA_BIN=/usr/local/bin/llama-completion
 
-/sbin/su-exec 1000:1000 /usr/local/bin/sole_agent.py
+/sbin/su-exec 1000:1000 /usr/local/bin/userland_agent.py
 rc=$?
-echo "HOLOIO_SOLE_INIT agent exited rc=$rc" >/dev/ttyS0 2>/dev/null || echo "HOLOIO_SOLE_INIT agent exited rc=$rc"
+echo "HOLOIO_USERLAND_INIT agent exited rc=$rc" >/dev/ttyS0 2>/dev/null || echo "HOLOIO_USERLAND_INIT agent exited rc=$rc"
 # Power off cleanly in a VM; in Docker init exits with the agent status.
 if [ -d /sys/firmware/efi ] || [ -e /proc/acpi ]; then
   sync 2>/dev/null || true

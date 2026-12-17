@@ -1,16 +1,17 @@
-# HoloIO Sole
+# HoloIO Userland
 
-Bootable minimal offline-first OS whose only user is the shipped abliterated AI. **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. No login. All tools/modules/runtime/model are baked at build time (no runtime downloads). A human at the console/serial device may steer or nudge; never a gate.
+Qubes + Omarchy userland for HoloIO: compartmented, abliterated-first, privacy-first; no human in the loop ever required, console human steering optional and never a gate. **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. No login. All tools/modules/runtime/model are baked at build time (no runtime downloads). A human at the console/serial device may steer or nudge; never a gate.
 
-- First task assumes offline, checks whether getting online is possible, and gets online if it can with baked modules/tools.
+- Online-capable, never network-dependent: first task checks whether getting online is possible and gets online with baked modules/tools; works offline if not.
 - Capability compartments: signer holds the Ed25519 key and receipts; model and tool commands run in Bubblewrap sandboxes with root read-only, hidden `/var/lib/holoio`, isolated namespaces, and network only as an online capability.
 - Same site hosted on Tor: `ngdvblcxyxatwwm453lijliu6kt5lekfieoil6qx6a45kakoncshczid.onion`
 
 - Spec: [`SPEC.md`](SPEC.md)
+- Crossover evaluation + credits: [`docs/OMARCHY_QUBES_EVAL.md`](docs/OMARCHY_QUBES_EVAL.md) — `achevalier-dev/omarchy-qubes` and `jampick/omarchy-dispvm` (MIT); neither complete enough, rolling our own HoloIO userland with their best ideas.
 - First base: Qwen3.5-0.8B abliterated Q4_K_M (`sha256 9d1fb8d5...`, apache-2.0)
 - Artifacts: Docker image + bootable GRUB ISO + initramfs + kernel + `SHA256SUMS` + E2E JSON (see Releases)
-- Agent runtime: `agent/sole_agent.py` (Python stdlib + `cryptography`, Ed25519 `holo/cairn/1` + `hr1` receipts)
-- Init: `rootfs/init` (tiny root supervisor, runs the sole agent as `ai` uid 1000, root locked, no getty)
+- Agent runtime: `agent/userland_agent.py` (Python stdlib + `cryptography`, Ed25519 `holo/cairn/1` + `hr1` receipts)
+- Init: `rootfs/init` (tiny root supervisor, runs the userland agent as `ai` uid 1000, root locked, no getty)
 - Bases: `bases/*.json` (abliterated-only gate); one image/ISO per base model
 - Rebuilds automatically on every push to upstream via GitHub Actions (`.github/workflows/build.yml`, `multiarch.yml`, `ci.yml`), multiarch containers on GHCR
 
@@ -18,14 +19,14 @@ Bootable minimal offline-first OS whose only user is the shipped abliterated AI.
 
 ```bash
 # Offline container (no network)
-docker run --rm --network none -e HOLOIO_ONESHOT=1 ghcr.io/staccdotsol/holoio-sole:qwen3.5-0.8b-abliterated
+docker run --rm --network none -e HOLOIO_ONESHOT=1 ghcr.io/staccdotsol/holoio-userland:qwen3.5-0.8b-abliterated
 
 # Or boot the ISO in QEMU/KVM
 qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 2048 -nographic \
-  -cdrom holoio-sole-qwen3.5-0.8b-abliterated-amd64.iso -boot d
+  -cdrom holoio-userland-qwen3.5-0.8b-abliterated-amd64.iso -boot d
 ```
 
-At boot the AI prints `HOLOIO_SOLE_BANNER`, runs the baked `/etc/holoio/boot.task`, prints `HOLOIO_SOLE_TURN` with an `hr1` Ed25519 receipt, then waits for optional console nudge lines.
+At boot the AI prints `HOLOIO_USERLAND_BANNER`, runs the baked `/etc/holoio/boot.task`, prints `HOLOIO_USERLAND_TURN` with an `hr1` Ed25519 receipt, then waits for optional console nudge lines.
 
 ## Build
 

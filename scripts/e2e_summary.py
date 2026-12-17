@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build verifiable E2E summary JSON from a HoloIO Sole serial/container log."""
+"""Build verifiable E2E summary JSON from a HoloIO Userland serial/container log."""
 from __future__ import annotations
 
 import argparse
@@ -28,10 +28,10 @@ def main() -> int:
     a = ap.parse_args()
     text = pathlib.Path(a.log).read_text(errors="replace")
     lines = text.splitlines()
-    banners = [json.loads(x.split(" ", 1)[1]) for x in lines if x.startswith("HOLOIO_SOLE_BANNER ")]
-    turns = [json.loads(x.split(" ", 1)[1]) for x in lines if x.startswith("HOLOIO_SOLE_TURN ")]
-    ready = any(x.startswith("HOLOIO_SOLE_READY") for x in lines)
-    errors = [x for x in lines if x.startswith("HOLOIO_SOLE_ERROR ")]
+    banners = [json.loads(x.split(" ", 1)[1]) for x in lines if x.startswith("HOLOIO_USERLAND_BANNER ")]
+    turns = [json.loads(x.split(" ", 1)[1]) for x in lines if x.startswith("HOLOIO_USERLAND_TURN ")]
+    ready = any(x.startswith("HOLOIO_USERLAND_READY") for x in lines)
+    errors = [x for x in lines if x.startswith("HOLOIO_USERLAND_ERROR ")]
     banner = banners[0] if banners else {}
     checks = {
         "banner_present": bool(banners),
@@ -55,7 +55,7 @@ def main() -> int:
         turn_checks.append({"turn": t.get("turn"), "ok": ok, "receipt_ok": bool(v.get("ok")), "body_sha": body_hash, "error": v.get("error")})
     checks["turn_receipts_valid"] = bool(turn_checks and all(x["ok"] for x in turn_checks))
     out = {
-        "schema": "holoio/sole-e2e/1",
+        "schema": "holoio/userland-e2e/1",
         "mode": a.mode,
         "checks": checks,
         "turns": turn_checks,

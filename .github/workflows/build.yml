@@ -1,4 +1,4 @@
-name: build-sole-artifacts
+name: build-userland-artifacts
 
 on:
   push:
@@ -31,7 +31,7 @@ jobs:
               assert b.get("abliterated") is True, f"{b.get('base_id')}: abliterated-only gate failed"
               for a in archs:
                   j = {**b, **a}
-                  j["artifact"] = f"sole-{b['base_id']}-{a['iso_arch']}"
+                  j["artifact"] = f"userland-{b['base_id']}-{a['iso_arch']}"
                   jobs.append(j)
           print("matrix=" + json.dumps(jobs, separators=(",", ":")))
           PY
@@ -95,8 +95,8 @@ jobs:
         with:
           name: ${{ matrix.job.artifact }}
           path: |
-            dist/holoio-sole-*.iso
-            dist/initramfs-holoio-sole.cpio.gz
+            dist/holoio-userland-*.iso
+            dist/initramfs-holoio-userland.cpio.gz
             dist/vmlinuz-virt
             dist/rootfs.tar.gz
             dist/model.json
@@ -112,18 +112,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: sole-*
+          pattern: userland-*
           path: artifacts
       - name: Assemble release assets
         run: |
           mkdir -p release
-          for d in artifacts/sole-*; do
+          for d in artifacts/userland-*; do
             [ -d "$d" ] || continue
             arch="${d##*-}"
             for f in "$d"/*; do
               b="$(basename "$f")"
               case "$b" in
-                holoio-sole-*.iso) cp "$f" "release/$b" ;;
+                holoio-userland-*.iso) cp "$f" "release/$b" ;;
                 SHA256SUMS) cp "$f" "release/${arch}-SHA256SUMS" ;;
                 *) cp "$f" "release/${arch}-${b}" ;;
               esac
@@ -137,11 +137,11 @@ jobs:
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
-            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "HoloIO Sole $TAG" --notes "HoloIO Sole bootable abliterated-only AI OS $TAG. Built from ${GITHUB_SHA}." --latest
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "HoloIO Userland $TAG" --notes "HoloIO Userland bootable abliterated-only AI OS $TAG. Built from ${GITHUB_SHA}." --latest
             gh release upload "$TAG" release/* --clobber
           else
             TAG="edge"
-            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "HoloIO Sole edge" --notes "Rolling build from main ${GITHUB_SHA}. Rebuilt on every push."
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "HoloIO Userland edge" --notes "Rolling build from main ${GITHUB_SHA}. Rebuilt on every push."
             gh release upload "$TAG" release/* --clobber
           fi
           gh release view "$TAG" --json tagName,url,assets --jq '{tagName,url,assets:[.assets[].name]}'

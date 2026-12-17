@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# HoloIO Sole: bootable minimal offline OS whose only user is the shipped abliterated AI.
+# HoloIO Userland: bootable minimal offline OS whose only user is the shipped abliterated AI.
 # Build args select a pinned abliterated base (one image/ISO per base model).
 ARG ALPINE_VERSION=3.20
 
@@ -36,20 +36,20 @@ RUN apk add --no-cache python3 py3-cryptography busybox su-exec libstdc++ libgcc
 RUN mkdir -p /models /etc/holoio /usr/local/bin /var/lib/holoio /home/ai/workspace /tmp /run /dev /proc /sys
 COPY --from=llama-builder /src/llama.cpp/build/bin/llama-completion /usr/local/bin/llama-completion
 COPY --from=model /models/model.gguf /models/model.gguf
-COPY agent/sole_agent.py /usr/local/bin/sole_agent.py
+COPY agent/userland_agent.py /usr/local/bin/userland_agent.py
 COPY rootfs/init /init
 COPY etc/boot.task /etc/holoio/boot.task
 COPY etc/passwd /etc/passwd
 COPY etc/group /etc/group
 COPY etc/shadow /etc/shadow
-RUN chmod 755 /init /usr/local/bin/sole_agent.py /usr/local/bin/llama-completion \
+RUN chmod 755 /init /usr/local/bin/userland_agent.py /usr/local/bin/llama-completion \
  && chmod 600 /etc/shadow \
  && rm -rf /boot && rm -f /sbin/getty /bin/login /etc/securetty \
  && chown -R 1000:1000 /home/ai /var/lib/holoio \
  && chmod 700 /var/lib/holoio \
  && printf '%s\n' \
  '{' \
- '  "schema": "holoio/sole-model/1",' \
+ '  "schema": "holoio/userland-model/1",' \
  '  "base": "'"${BASE_NAME}"'",' \
  '  "base_id": "'"${BASE_ID}"'",' \
  '  "abliterated": true,' \

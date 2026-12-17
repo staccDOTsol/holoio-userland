@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify HoloIO Sole hr1 receipts and holo/cairn/1 boot cairns offline."""
+"""Verify HoloIO Userland hr1 receipts and holo/cairn/1 boot cairns offline."""
 from __future__ import annotations
 
 import argparse
@@ -80,9 +80,9 @@ def main() -> int:
     if a.log:
         res = {"banners": [], "turns": [], "all_ok": True}
         for line in pathlib.Path(a.log).read_text(errors="replace").splitlines():
-            if line.startswith("HOLOIO_SOLE_BANNER "):
+            if line.startswith("HOLOIO_USERLAND_BANNER "):
                 res["banners"].append(json.loads(line.split(" ", 1)[1]))
-            elif line.startswith("HOLOIO_SOLE_TURN "):
+            elif line.startswith("HOLOIO_USERLAND_TURN "):
                 t = json.loads(line.split(" ", 1)[1])
                 v = verify_hr1(t.get("receipt", ""), output=t.get("output"))
                 t["receipt_valid"] = bool(v.get("ok"))
