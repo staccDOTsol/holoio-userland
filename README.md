@@ -2,7 +2,8 @@
 
 Qubes + Omarchy userland for HoloIO: compartmented, abliterated-first, privacy-first; no human in the loop ever required, console human steering optional and never a gate. **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. No login. All tools/modules/runtime/model are baked at build time (no runtime downloads). A human at the console/serial device may steer or nudge; never a gate.
 
-- Online-capable, never network-dependent: first task checks whether getting online is possible and gets online with baked modules/tools; works offline if not.
+- Online-capable; all deps baked at get-go. First task creatively assesses the networkless situation, invents a way out with baked modules/tools, and gets online if possible. After boot the shipped AI is free to connect, use the network, and do whatever it pleases; works offline if not.
+- Autonomous goal loop: after the first task the AI feeds its own output back as the next input, keeps a standing goal/journal, runs tools, and steers itself forever; console human nudges are optional and never required.
 - Capability compartments: signer holds the Ed25519 key and receipts; model and tool commands run in Bubblewrap sandboxes with root read-only, hidden `/var/lib/holoio`, isolated namespaces, and network only as an online capability.
 - Same site hosted on Tor: `ngdvblcxyxatwwm453lijliu6kt5lekfieoil6qx6a45kakoncshczid.onion`
 

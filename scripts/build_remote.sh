@@ -21,7 +21,7 @@ echo "$MODEL_SHA  $MODEL_FILE" | sha256sum -c -
 echo "== preparing Alpine chroot build tools"
 [ -e "$ALPINE/dev/null" ] || mknod -m 666 "$ALPINE/dev/null" c 1 3
 cp /etc/resolv.conf "$ALPINE/etc/resolv.conf"
-chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod ethtool pciutils usbutils ca-certificates >/tmp/holoio-userland-chroot-apk.log 2>&1
+chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod curl ethtool pciutils usbutils ca-certificates >/tmp/holoio-userland-chroot-apk.log 2>&1
 mkdir -p "$ALPINE/src/llama.cpp"
 if [ ! -d "$B/llama.cpp/.git" ]; then
   git clone --depth 1 -q https://github.com/ggml-org/llama.cpp.git "$B/llama.cpp"

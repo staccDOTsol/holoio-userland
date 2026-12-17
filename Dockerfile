@@ -32,7 +32,7 @@ ARG SOURCE_REVISION=c6e6487a2beee3a7aac559528a20fa88dbc8aa2e
 ARG LICENSE=apache-2.0
 ARG ABLITERATED=true
 RUN if [ "$ABLITERATED" != "true" ]; then echo "abliterated-only gate: refusing non-abliterated model"; exit 1; fi
-RUN apk add --no-cache python3 py3-cryptography busybox su-exec libstdc++ libgcc libgomp bubblewrap iproute2 dhcpcd kmod ethtool pciutils usbutils ca-certificates linux-virt
+RUN apk add --no-cache python3 py3-cryptography busybox su-exec libstdc++ libgcc libgomp bubblewrap iproute2 dhcpcd kmod curl ethtool pciutils usbutils ca-certificates linux-virt
 RUN mkdir -p /models /etc/holoio /usr/local/bin /var/lib/holoio /home/ai/workspace /tmp /run /dev /proc /sys
 COPY --from=llama-builder /src/llama.cpp/build/bin/llama-completion /usr/local/bin/llama-completion
 COPY --from=model /models/model.gguf /models/model.gguf

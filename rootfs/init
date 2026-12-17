@@ -24,7 +24,7 @@ i=0; while [ ! -S /run/holoio/tool.sock ] && [ $i -lt 20 ]; do i=$((i+1)); sleep
 
 # Opportunistic online capability: offline is assumed, but if hardware exists, try to get online
 # with baked tools/modules. No runtime downloads. No operator/login.
-for m in virtio_net e1000 e1000e 8139cp 8139too r8169 igb ixgbe; do
+for m in virtio_net e1000 e1000e 8139cp 8139too r8169 igb ixgbe cdc_ether rndis_host usbnet; do
   modprobe "$m" >/dev/null 2>&1 || true
 done
 if command -v dhcpcd >/dev/null 2>&1; then

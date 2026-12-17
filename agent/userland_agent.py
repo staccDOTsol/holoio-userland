@@ -17,6 +17,7 @@ import os
 import pathlib
 import platform
 import re
+import select
 import socket
 import subprocess
 import sys
@@ -35,6 +36,8 @@ WORKSPACE = pathlib.Path(os.environ.get("HOLOIO_WORKSPACE", "/home/ai/workspace"
 MODEL_PATH = pathlib.Path(os.environ.get("HOLOIO_MODEL", "/models/model.gguf"))
 MODEL_META = pathlib.Path(os.environ.get("HOLOIO_MODEL_META", "/etc/holoio/model.json"))
 BOOT_TASK_PATH = pathlib.Path(os.environ.get("HOLOIO_BOOT_TASK", "/etc/holoio/boot.task"))
+GOAL_PATH = pathlib.Path(os.environ.get("HOLOIO_GOAL", "/home/ai/goal.md"))
+JOURNAL_PATH = STATE_DIR / "journal.jsonl"
 LLAMA_BIN = os.environ.get("HOLOIO_LLAMA_BIN", "/usr/local/bin/llama-completion")
 MAX_NEW = int(os.environ.get("HOLOIO_MAX_NEW", "180"))
 THREADS = int(os.environ.get("HOLOIO_THREADS", str(min(4, os.cpu_count() or 1))))
@@ -477,22 +480,57 @@ class UserlandAgent:
         boot_task = ""
         if BOOT_TASK_PATH.exists():
             boot_task = BOOT_TASK_PATH.read_text().strip()
+        goal = boot_task or "Explore this machine, get online if possible, and keep improving it."
+        try:
+            GOAL_PATH.write_text(goal + "\n")
+        except Exception:
+            pass
+        last_output = ""
         if boot_task:
             probe = {"arch": self.hw.get("arch"), "kernel": self.hw.get("kernel"), "interfaces": self.hw.get("net"), "online": self.hw.get("online"), "blocks": self.hw.get("blocks"), "mem_kb": self.hw.get("mem_kb"), "sandbox": "bwrap" if SANDBOX_OK else ("uid-compartment" if tool_relay_available() else "direct"), "workspace": str(WORKSPACE)}
-            self.do_turn(boot_task + "\nMachine probe: " + json.dumps(probe, sort_keys=True, separators=(",", ":")), source="boot_task")
-        print("HOLOIO_USERLAND_READY console=steer|nudge optional never a gate", flush=True)
+            rec = self.do_turn(boot_task + "\nMachine probe: " + json.dumps(probe, sort_keys=True, separators=(",", ":")), source="boot_task")
+            last_output = str(rec.get("output", ""))
+        print("HOLOIO_USERLAND_READY console=steer|nudge optional never a gate; autonomous goal loop on", flush=True)
         if ONESHOT:
             print("HOLOIO_USERLAND_EXIT oneshot=1", flush=True)
             return 0
-        for line in sys.stdin:
-            text = line.strip()
-            if not text:
-                continue
-            if text in ("/exit", "/quit"):
-                break
-            self.do_turn(text, source="human_nudge")
-        print("HOLOIO_USERLAND_EXIT eof", flush=True)
-        return 0
+        stdin_open = True
+        while True:
+            prompt = None
+            source = "self_loop"
+            if stdin_open:
+                try:
+                    r, _, _ = select.select([sys.stdin], [], [], 0)
+                    if r:
+                        line = sys.stdin.readline()
+                        if line == "":
+                            stdin_open = False
+                        else:
+                            text = line.strip()
+                            if text in ("/exit", "/quit"):
+                                print("HOLOIO_USERLAND_EXIT command", flush=True)
+                                return 0
+                            if text:
+                                prompt = text
+                                source = "human_nudge"
+                except Exception:
+                    stdin_open = False
+            if prompt is None:
+                tail = last_output[-1200:].strip()
+                prompt = ("Standing goal: " + goal + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself.")
+            rec = self.do_turn(prompt, source=source)
+            out = str(rec.get("output", ""))
+            tools = rec.get("tool_calls") or []
+            if tools:
+                extra = " | ".join(f"$ {t.get('cmd')} => {str(t.get('output',''))[:300]}" for t in tools[:2])
+                last_output = (out + "\nTOOL RESULTS: " + extra)[:2000]
+            else:
+                last_output = out[:2000]
+            try:
+                append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": source, "goal": goal, "output": out[:1000], "ts": int(time.time())})
+            except Exception:
+                pass
+            time.sleep(0.15)
 
 
 def main() -> int:
