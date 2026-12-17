@@ -292,7 +292,7 @@ def run_completion(prompt: str, max_new: int = MAX_NEW) -> str:
         "-n", str(max_new),
         "--temp", "0",
         "--seed", "1",
-        "-c", "512",
+        "-c", "1024",
         "-t", str(THREADS),
         "--no-display-prompt",
         "--simple-io",
