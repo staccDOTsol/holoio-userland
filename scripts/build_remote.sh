@@ -52,6 +52,7 @@ mkdir -p "$ROOTFS/models" "$ROOTFS/etc/holoio" "$ROOTFS/usr/local/bin" "$ROOTFS/
 install -m 755 "$ALPINE/src/llama.cpp/build/bin/llama-completion" "$ROOTFS/usr/local/bin/llama-completion"
 install -m 644 "$MODEL_FILE" "$ROOTFS/models/model.gguf"
 install -m 755 "$REPO/agent/userland_agent.py" "$ROOTFS/usr/local/bin/userland_agent.py"
+install -m 755 "$REPO/agent/tool_runner.py" "$ROOTFS/usr/local/bin/tool_runner.py"
 install -m 755 "$REPO/rootfs/init" "$ROOTFS/init"
 install -m 644 "$REPO/etc/boot.task" "$ROOTFS/etc/holoio/boot.task"
 install -m 644 "$REPO/etc/passwd" "$ROOTFS/etc/passwd"
@@ -75,10 +76,12 @@ cat > "$ROOTFS/etc/holoio/model.json" <<EOF
 }
 EOF
 cp "$ROOTFS/etc/holoio/model.json" "$OUT/model.json"
-mkdir -p "$ROOTFS/home/ai/workspace" "$ROOTFS/var/lib/holoio"
+mkdir -p "$ROOTFS/home/ai/workspace" "$ROOTFS/var/lib/holoio" "$ROOTFS/home/aitools" "$ROOTFS/home/ai/.toolhome"
 chown -R 1000:1000 "$ROOTFS/home/ai" "$ROOTFS/var/lib/holoio"
-chmod 700 "$ROOTFS/var/lib/holoio"
+chown -R 1002:1002 "$ROOTFS/home/ai/workspace" "$ROOTFS/home/aitools" "$ROOTFS/home/ai/.toolhome"
+chmod 700 "$ROOTFS/var/lib/holoio" "$ROOTFS/home/ai/.toolhome"
 chmod 755 "$ROOTFS/init" "$ROOTFS/usr/local/bin/userland_agent.py" "$ROOTFS/usr/local/bin/llama-completion"
+chmod 4755 "$ROOTFS/usr/bin/bwrap" 2>/dev/null || true
 # verify binary runtime deps inside the rootfs
 chroot "$ROOTFS" /usr/bin/ldd /usr/local/bin/llama-completion > "$OUT/llama_ldd.txt" 2>&1 || true
 if chroot "$ROOTFS" /bin/sh -c '/usr/local/bin/llama-completion --version' >/dev/null 2>&1; then echo "LLAMA_CHROOT_RUN_OK"; else echo "WARN: llama-completion --version failed in chroot"; cat "$OUT/llama_ldd.txt"; fi

@@ -7,11 +7,20 @@ mountpoint -q /proc 2>/dev/null || mount -t proc proc /proc 2>/dev/null || true
 mountpoint -q /sys 2>/dev/null || mount -t sysfs sysfs /sys 2>/dev/null || true
 mountpoint -q /dev 2>/dev/null || mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
 mountpoint -q /tmp 2>/dev/null || mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+# Make the root mount private so Bubblewrap can pivot_root in the initramfs VM.
+mount --make-rprivate / 2>/dev/null || true
 
 mkdir -p /var/lib/holoio /home/ai/workspace /tmp /run /run/holoio
 mkdir -p /dev /proc /sys /dev/pts 2>/dev/null || true
+mkdir -p /home/ai/.toolhome /home/aitools
 chown -R 1000:1000 /var/lib/holoio /home/ai 2>/dev/null || true
-chmod 700 /var/lib/holoio 2>/dev/null || true
+chown -R 1002:1002 /home/ai/workspace /home/aitools /home/ai/.toolhome 2>/dev/null || true
+chmod 700 /var/lib/holoio /home/ai/.toolhome 2>/dev/null || true
+chmod 755 /home/ai/workspace 2>/dev/null || true
+# Tool compartment runs under a separate uid and socket; signer key stays uid 1000 only.
+/sbin/su-exec 1002:1002 /usr/bin/python3 /usr/local/bin/tool_runner.py >/dev/null 2>&1 &
+TOOL_PID=$!
+i=0; while [ ! -S /run/holoio/tool.sock ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.1 2>/dev/null || sleep 1; done
 
 # Opportunistic online capability: offline is assumed, but if hardware exists, try to get online
 # with baked tools/modules. No runtime downloads. No operator/login.
@@ -44,6 +53,7 @@ export HOLOIO_LLAMA_BIN=/usr/local/bin/llama-completion
 
 /sbin/su-exec 1000:1000 /usr/local/bin/userland_agent.py
 rc=$?
+kill $TOOL_PID 2>/dev/null || true
 echo "HOLOIO_USERLAND_INIT agent exited rc=$rc" >/dev/ttyS0 2>/dev/null || echo "HOLOIO_USERLAND_INIT agent exited rc=$rc"
 # Power off cleanly in a VM; in Docker init exits with the agent status.
 if [ -d /sys/firmware/efi ] || [ -e /proc/acpi ]; then

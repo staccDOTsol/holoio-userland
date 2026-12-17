@@ -17,6 +17,7 @@ import os
 import pathlib
 import platform
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -35,12 +36,12 @@ MODEL_PATH = pathlib.Path(os.environ.get("HOLOIO_MODEL", "/models/model.gguf"))
 MODEL_META = pathlib.Path(os.environ.get("HOLOIO_MODEL_META", "/etc/holoio/model.json"))
 BOOT_TASK_PATH = pathlib.Path(os.environ.get("HOLOIO_BOOT_TASK", "/etc/holoio/boot.task"))
 LLAMA_BIN = os.environ.get("HOLOIO_LLAMA_BIN", "/usr/local/bin/llama-completion")
-MAX_NEW = int(os.environ.get("HOLOIO_MAX_NEW", "64"))
+MAX_NEW = int(os.environ.get("HOLOIO_MAX_NEW", "180"))
 THREADS = int(os.environ.get("HOLOIO_THREADS", str(min(4, os.cpu_count() or 1))))
 ONESHOT = os.environ.get("HOLOIO_ONESHOT", "") in ("1", "true", "yes")
 
 SYSTEM_PROMPT = (
-    "You are HoloIO Userland, the shipped AI and the only user of this offline Linux machine. "
+    "You are HoloIO Userland, the shipped AI and the only user of this Linux machine. Answer directly in one short sentence; do not think step by step. "
     "You can inspect files and run POSIX sh in /home/ai/workspace by putting a command in a fenced ```sh block. "
     "Keep replies short. No network is available or needed."
 )
@@ -49,6 +50,8 @@ TOOL_RE = re.compile(r"```(?:sh|bash|shell)\s*\n(.*?)```", re.S)
 BWRAP = pathlib.Path("/usr/bin/bwrap")
 SANDBOX_BIN = "/usr/bin/bwrap"
 ALLOW_NET = False
+SANDBOX_OK = False
+TOOL_SOCKET = pathlib.Path(os.environ.get("HOLOIO_TOOL_SOCKET", "/run/holoio/tool.sock"))
 
 
 def online_probe() -> bool:
@@ -74,6 +77,41 @@ def bwrap_prefix(*, bind_workspace: bool, share_net: bool) -> list[str]:
         args += ["--share-net"]
     args += ["--setenv", "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "--setenv", "HOME", "/home/ai"]
     return args
+
+
+def sandbox_probe() -> bool:
+    if not BWRAP.exists() or os.environ.get("HOLOIO_NO_BWRAP") == "1":
+        return False
+    try:
+        probe = [SANDBOX_BIN, "--ro-bind", "/", "/", "--tmpfs", "/tmp", "--unshare-all", "--die-with-parent", "/bin/true"]
+        res = subprocess.run(probe, capture_output=True, text=True, timeout=6)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def tool_relay_available() -> bool:
+    try:
+        return TOOL_SOCKET.exists()
+    except Exception:
+        return False
+
+
+def run_tool_relay(cmd: str, timeout: int = 15) -> dict:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout + 5)
+    try:
+        s.connect(str(TOOL_SOCKET))
+        s.sendall((json.dumps({"cmd": cmd, "timeout": timeout}, separators=(",", ":")) + "\n").encode())
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        return json.loads(data.decode("utf-8", "replace") or "{}")
+    finally:
+        s.close()
 
 
 def canonical(obj) -> bytes:
@@ -232,6 +270,8 @@ def clean_completion(text: str, prompt: str) -> str:
     out = text.replace("\r\n", "\n")
     if out.startswith(prompt):
         out = out[len(prompt):]
+    if "<think>" in out and "</think>" in out:
+        out = out.split("</think>", 1)[1]
     out = re.sub(r"<think>.*?</think>", "", out, flags=re.S)
     out = out.replace("[end of text]", "")
     out = out.strip()
@@ -257,7 +297,7 @@ def run_completion(prompt: str, max_new: int = MAX_NEW) -> str:
         "-no-cnv",
         "--no-warmup",
     ]
-    if BWRAP.exists() and os.environ.get("HOLOIO_NO_BWRAP") != "1":
+    if SANDBOX_OK:
         cmd = bwrap_prefix(bind_workspace=False, share_net=False) + cmd
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
     if res.returncode != 0:
@@ -273,30 +313,47 @@ def run_tool_blocks(text: str) -> list[dict]:
             continue
         t0 = time.time()
         try:
-            shell_cmd = ["/bin/sh", "-c", cmd]
-            if BWRAP.exists() and os.environ.get("HOLOIO_NO_BWRAP") != "1":
-                shell_cmd = bwrap_prefix(bind_workspace=True, share_net=ALLOW_NET) + shell_cmd
-            proc = subprocess.run(
-                shell_cmd,
-                cwd=str(WORKSPACE),
-                capture_output=True,
-                text=True,
-                timeout=15,
-                env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/home/ai", "PWD": str(WORKSPACE)},
-            )
-            out = (proc.stdout + proc.stderr)[:2000]
-            rec = {
-                "index": i,
-                "cmd": cmd,
-                "cmd_sha256": sha256_hex(cmd),
-                "exit": proc.returncode,
-                "output": out,
-                "output_sha256": sha256_hex(out),
-                "elapsed_ms": int((time.time() - t0) * 1000),
-                "user": "ai",
-                "sandbox": "bwrap" if BWRAP.exists() and os.environ.get("HOLOIO_NO_BWRAP") != "1" else "direct",
-                "network_capability": bool(ALLOW_NET),
-            }
+            if not SANDBOX_OK and tool_relay_available():
+                r = run_tool_relay(cmd, timeout=15)
+                out = str(r.get("output", ""))[:2000]
+                rec = {
+                    "index": i,
+                    "cmd": cmd,
+                    "cmd_sha256": sha256_hex(cmd),
+                    "exit": int(r.get("exit", -1)),
+                    "output": out,
+                    "output_sha256": sha256_hex(out),
+                    "elapsed_ms": int((time.time() - t0) * 1000),
+                    "user": "ai",
+                    "sandbox": "uid-compartment",
+                    "tool_uid": r.get("uid"),
+                    "network_capability": bool(ALLOW_NET),
+                }
+            else:
+                shell_cmd = ["/bin/sh", "-c", cmd]
+                if SANDBOX_OK:
+                    shell_cmd = bwrap_prefix(bind_workspace=True, share_net=ALLOW_NET) + shell_cmd
+                proc = subprocess.run(
+                    shell_cmd,
+                    cwd=str(WORKSPACE),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/home/ai", "PWD": str(WORKSPACE)},
+                )
+                out = (proc.stdout + proc.stderr)[:2000]
+                rec = {
+                    "index": i,
+                    "cmd": cmd,
+                    "cmd_sha256": sha256_hex(cmd),
+                    "exit": proc.returncode,
+                    "output": out,
+                    "output_sha256": sha256_hex(out),
+                    "elapsed_ms": int((time.time() - t0) * 1000),
+                    "user": "ai",
+                    "sandbox": "bwrap" if SANDBOX_OK else ("uid-compartment" if tool_relay_available() else "direct"),
+                    "network_capability": bool(ALLOW_NET),
+                }
         except Exception as e:
             rec = {"index": i, "cmd": cmd, "cmd_sha256": sha256_hex(cmd), "exit": -1, "output": f"{type(e).__name__}: {e}", "output_sha256": "", "user": "ai"}
         results.append(rec)
@@ -306,7 +363,7 @@ def run_tool_blocks(text: str) -> list[dict]:
 
 class UserlandAgent:
     def __init__(self) -> None:
-        global ALLOW_NET
+        global ALLOW_NET, SANDBOX_OK
         self.meta = load_model_meta()
         self.key = load_or_create_key()
         self.boot_id = uuid.uuid4().hex
@@ -314,6 +371,7 @@ class UserlandAgent:
         self.prior: list[str] = []
         self.hw = hardware_probe()
         ALLOW_NET = bool(self.hw.get("online"))
+        SANDBOX_OK = sandbox_probe()
 
     def boot(self) -> dict:
         hw = self.hw
@@ -356,7 +414,7 @@ class UserlandAgent:
             "offline": not bool(hw.get("online")),
             "online_checked": True,
             "compartments": ["model", "tools", "signer"],
-            "sandbox": "bwrap" if BWRAP.exists() and os.environ.get("HOLOIO_NO_BWRAP") != "1" else "direct",
+            "sandbox": "bwrap" if SANDBOX_OK else ("uid-compartment" if tool_relay_available() else "direct"),
             "user": "ai",
             "uid": os.getuid(),
             "pubkey": pubhex(self.key),
@@ -413,14 +471,14 @@ class UserlandAgent:
         return rec
 
     def main(self) -> int:
-        print("HOLOIO USERLAND v0.1.0 :: offline single-AI OS", flush=True)
+        print("HOLOIO USERLAND v0.1.0 :: Qubes + Omarchy userland for HoloIO", flush=True)
         print(f"ready user=ai uid={os.getuid()} workspace={WORKSPACE} network=offline", flush=True)
         self.boot()
         boot_task = ""
         if BOOT_TASK_PATH.exists():
             boot_task = BOOT_TASK_PATH.read_text().strip()
         if boot_task:
-            probe = {"arch": self.hw.get("arch"), "kernel": self.hw.get("kernel"), "interfaces": self.hw.get("net"), "online": self.hw.get("online"), "blocks": self.hw.get("blocks"), "mem_kb": self.hw.get("mem_kb"), "sandbox": "bwrap" if BWRAP.exists() else "direct", "workspace": str(WORKSPACE)}
+            probe = {"arch": self.hw.get("arch"), "kernel": self.hw.get("kernel"), "interfaces": self.hw.get("net"), "online": self.hw.get("online"), "blocks": self.hw.get("blocks"), "mem_kb": self.hw.get("mem_kb"), "sandbox": "bwrap" if SANDBOX_OK else ("uid-compartment" if tool_relay_available() else "direct"), "workspace": str(WORKSPACE)}
             self.do_turn(boot_task + "\nMachine probe: " + json.dumps(probe, sort_keys=True, separators=(",", ":")), source="boot_task")
         print("HOLOIO_USERLAND_READY console=steer|nudge optional never a gate", flush=True)
         if ONESHOT:
