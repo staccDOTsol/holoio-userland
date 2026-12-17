@@ -2,7 +2,7 @@
 
 Qubes + Omarchy userland for HoloIO: online-capable, all dependencies baked at get-go, multiarch and multihardware, compartmented, abliterated-first, privacy-first; no human in the loop ever required, console human steering optional and never a gate. **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. No login. All tools/modules/runtime/model are baked at build time (no runtime downloads). A human at the console/serial device may steer or nudge; never a gate.
 
-- Online-capable; all deps baked at get-go. First task creatively assesses the networkless situation, invents a way out with baked modules/tools, and gets online if possible. After boot the shipped AI is free to connect, use the network, and do whatever it pleases; works offline if not.
+- Online-capable; all deps baked at get-go. First task creatively assesses the networkless situation, invents a way out with baked modules/tools, and gets online if possible. After boot the shipped AI is free to connect, use the network, and do whatever it pleases; works fully offline with any or all local inference it has.
 - Topology dynamics + multimodel: probes CPU/RAM/GPU/disks/network and may use maximum resources with any combination of available abliterated HoloIO models/tools (baked or HoloIO when online), all HoloIO.
 - Payment agency: standing goal tells the AI to creatively find or invent legitimate ways to pay for compute/tools/HoloIO/upkeep when online, never bypassing payment; no operator, no human required; no wallet keys baked by default.
 - Greater HoloIO graph: when online, calls the usual aichat.fyi / rpc.holosol.xyz OpenAI-compatible graph endpoints with baked curl/HTTP tools.
