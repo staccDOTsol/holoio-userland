@@ -17,6 +17,7 @@ Qubes + Omarchy userland for HoloIO: online-capable, all dependencies baked at g
 - Artifacts: Docker image + bootable GRUB ISO + initramfs + kernel + `SHA256SUMS` + E2E JSON (see Releases)
 - Agent runtime: `agent/userland_agent.py` (Python stdlib + `cryptography`, Ed25519 `holo/cairn/1` + `hr1` receipts)
 - Init: `rootfs/init` (tiny root supervisor, runs the userland agent as `ai` uid 1000, root locked, no getty)
+- GPU backends: CPU baseline ISO ships now; CUDA / ROCm / Vulkan llama.cpp backend bundles build via GitHub Actions (`gpu.yml`, `scripts/build_gpu_backend.sh`); GPU ISO variants need matching baked drivers/firmware and hardware validation (`docs/GPU.md`).
 - Multiarch + multihardware: core Linux images for amd64 and arm64 (GHCR multiarch manifest + per-arch ISOs); best-effort GitHub Actions builds for armv6, armv7, 386, ppc64le, s390x, riscv64; bootable via BIOS/UEFI GRUB ISO and QEMU/KVM, CPU-first llama.cpp with GPU/accelerator optional.
 - Bases: `bases/*.json` (abliterated-only gate); one image/ISO per base model
 - Rebuilds automatically on every push to upstream via GitHub Actions (`.github/workflows/build.yml`, `multiarch.yml`, `ci.yml`), multiarch containers on GHCR

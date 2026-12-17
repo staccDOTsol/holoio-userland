@@ -1,0 +1,47 @@
+name: build-userland-gpu-backends
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: cuda
+            runner: ubuntu-24.04
+            container: nvidia/cuda:12.4.1-devel-ubuntu22.04
+            extra_apt: ""
+          - backend: rocm
+            runner: ubuntu-24.04
+            container: rocm/dev-ubuntu-22.04:latest
+            extra_apt: ""
+          - backend: vulkan
+            runner: ubuntu-24.04
+            container: ""
+            extra_apt: "glslang-tools libvulkan-dev"
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates git cmake build-essential ${{ matrix.extra_apt }}
+      - name: Build ${{ matrix.backend }} backend
+        env:
+          BACKEND: ${{ matrix.backend }}
+          OUT: dist-gpu
+        run: bash scripts/build_gpu_backend.sh
+      - name: Upload GPU backend bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: userland-gpu-${{ matrix.backend }}-${{ github.sha }}
+          path: dist-gpu/*.tar.gz
