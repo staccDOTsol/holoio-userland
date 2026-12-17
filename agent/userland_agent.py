@@ -489,9 +489,9 @@ class UserlandAgent:
         stdin_open = True
         if not ONESHOT:
             try:
-                window = float(os.environ.get("HOLOIO_HUMAN_WINDOW_S", "5"))
+                window = float(os.environ.get("HOLOIO_HUMAN_WINDOW_S", "10"))
             except Exception:
-                window = 5.0
+                window = 10.0
             print(f"HOLOIO_USERLAND_HUMAN_WINDOW seconds={window:g} press Enter or type to steer; otherwise autonomous", flush=True)
             if window > 0:
                 try:

@@ -6,7 +6,7 @@ Qubes + Omarchy userland for HoloIO: online-capable, all dependencies baked at g
 - Topology dynamics + multimodel: probes CPU/RAM/GPU/disks/network and may use maximum resources with any combination of available abliterated HoloIO models/tools (baked or HoloIO when online), all HoloIO.
 - Payment agency: standing goal tells the AI to creatively find or invent legitimate ways to pay for compute/tools/HoloIO/upkeep when online, never bypassing payment; no operator, no human required; no wallet keys baked by default.
 - Greater HoloIO graph: when online, calls the usual aichat.fyi / rpc.holosol.xyz OpenAI-compatible graph endpoints with baked curl/HTTP tools.
-- Timed human-enter window: on boot prints a 5s window; press Enter or type to steer, otherwise the AI proceeds fully autonomous. Never a gate, never required.
+- Timed human-enter window: on boot prints a 10s window; press Enter or type to steer, otherwise the AI proceeds fully autonomous. Never a gate, never required.
 - Autonomous goal loop: after the first task the AI feeds its own output back as the next input, keeps a standing goal/journal, runs tools, and steers itself forever; console human nudges are optional and never required.
 - Capability compartments: signer holds the Ed25519 key and receipts; model and tool commands run in Bubblewrap sandboxes with root read-only, hidden `/var/lib/holoio`, isolated namespaces, and network only as an online capability.
 - Same site hosted on Tor: `ngdvblcxyxatwwm453lijliu6kt5lekfieoil6qx6a45kakoncshczid.onion`
