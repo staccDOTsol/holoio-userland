@@ -247,6 +247,8 @@ def hardware_probe() -> dict:
         pass
     return {
         "arch": platform.machine(),
+        "cpu_count": os.cpu_count() or 1,
+        "gpus": sorted(p.name for p in pathlib.Path("/sys/class/drm").glob("card[0-9]*") if not p.name.startswith("card0-")) if pathlib.Path("/sys/class/drm").exists() else [],
         "kernel": platform.release(),
         "cpu": cpu[:120],
         "mem_kb": mem_kb,
@@ -487,7 +489,7 @@ class UserlandAgent:
             pass
         last_output = ""
         if boot_task:
-            probe = {"arch": self.hw.get("arch"), "kernel": self.hw.get("kernel"), "interfaces": self.hw.get("net"), "online": self.hw.get("online"), "blocks": self.hw.get("blocks"), "mem_kb": self.hw.get("mem_kb"), "sandbox": "bwrap" if SANDBOX_OK else ("uid-compartment" if tool_relay_available() else "direct"), "workspace": str(WORKSPACE)}
+            probe = {"arch": self.hw.get("arch"), "cpu_count": self.hw.get("cpu_count"), "gpus": self.hw.get("gpus"), "kernel": self.hw.get("kernel"), "interfaces": self.hw.get("net"), "online": self.hw.get("online"), "blocks": self.hw.get("blocks"), "mem_kb": self.hw.get("mem_kb"), "sandbox": "bwrap" if SANDBOX_OK else ("uid-compartment" if tool_relay_available() else "direct"), "workspace": str(WORKSPACE)}
             rec = self.do_turn(boot_task + "\nMachine probe: " + json.dumps(probe, sort_keys=True, separators=(",", ":")), source="boot_task")
             last_output = str(rec.get("output", ""))
         print("HOLOIO_USERLAND_READY console=steer|nudge optional never a gate; autonomous goal loop on", flush=True)
