@@ -3,7 +3,7 @@
 # Expects /tmp/holoio-userland-out from build_remote.sh and podman installed.
 set -euo pipefail
 OUT="${1:-/tmp/holoio-userland-out}"
-TAG="holoio-userland:qwen3.5-0.8b-abliterated"
+TAG="holoio-userland:holoio-qwen3.5-0.8b-abliterated-v3"
 LOG="$OUT/e2e_container_stdout.log"
 podman rm -f holoio-userland-e2e >/dev/null 2>&1 || true
 podman import "$OUT/rootfs.tar.gz" "$TAG" >/dev/null

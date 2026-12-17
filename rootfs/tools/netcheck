@@ -1,0 +1,58 @@
+#!/usr/bin/python3
+"""netcheck: inspect links/routes/DNS; optionally probe a URL or TCP port."""
+import json
+import pathlib
+import shutil
+import socket
+import subprocess
+import sys
+import urllib.request
+
+
+def read(path: str) -> str:
+    try:
+        return pathlib.Path(path).read_text(errors="replace")
+    except Exception:
+        return ""
+
+
+args = sys.argv[1:]
+if len(args) >= 3 and args[0] == "--port":
+    host, port = args[1], int(args[2])
+    try:
+        with socket.create_connection((host, port), timeout=3):
+            print(json.dumps({"host": host, "port": port, "open": True}))
+    except Exception as e:
+        print(json.dumps({"host": host, "port": port, "open": False, "error": str(e)}))
+    raise SystemExit(0)
+if args and args[0] == "--probe":
+    url = args[1] if len(args) > 1 else "https://aichat.fyi/"
+    req = urllib.request.Request(url, headers={"User-Agent": "holoio-userland-netcheck/1"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            print(json.dumps({"url": url, "ok": True, "status": getattr(r, "status", 200)}))
+    except Exception as e:
+        print(json.dumps({"url": url, "ok": False, "error": f"{type(e).__name__}: {e}"}))
+    raise SystemExit(0)
+
+links = []
+ip_bin = shutil.which("ip") or ("/sbin/ip" if pathlib.Path("/sbin/ip").exists() else None)
+if ip_bin:
+    try:
+        out = subprocess.run([ip_bin, "-j", "addr"], capture_output=True, text=True, timeout=5)
+        if out.returncode == 0 and out.stdout.strip():
+            for item in json.loads(out.stdout):
+                links.append({
+                    "iface": item.get("ifname"),
+                    "state": item.get("operstate"),
+                    "addrs": [a.get("local") for a in item.get("addr_info", [])],
+                })
+    except Exception:
+        pass
+routes = []
+for line in read("/proc/net/route").splitlines()[1:]:
+    cols = line.split()
+    if len(cols) > 7 and cols[1] == "00000000" and cols[2] != "00000000":
+        routes.append({"iface": cols[0], "gateway_hex": cols[2]})
+dns = [l.split()[1] for l in read("/etc/resolv.conf").splitlines() if l.startswith("nameserver") and len(l.split()) > 1]
+print(json.dumps({"links": links, "default_routes": routes, "dns": dns, "online": bool(routes)}, sort_keys=True))

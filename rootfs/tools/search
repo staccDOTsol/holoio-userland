@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+"""search [-i] PATTERN [PATH ...]: bounded recursive text search (default cwd)."""
+import os
+import pathlib
+import re
+import sys
+
+ignore_case = False
+args = sys.argv[1:]
+if args and args[0] == "-i":
+    ignore_case = True
+    args = args[1:]
+if not args:
+    print("usage: search [-i] PATTERN [PATH ...]", file=sys.stderr)
+    raise SystemExit(2)
+pat = args[0]
+try:
+    rx = re.compile(pat, re.I if ignore_case else 0)
+except re.error:
+    rx = re.compile(re.escape(pat), re.I if ignore_case else 0)
+roots = [pathlib.Path(a) for a in args[1:]] or [pathlib.Path.cwd()]
+skip_dirs = {".git", "__pycache__", "node_modules", ".cache"}
+matches = 0
+max_matches = 80
+for root in roots:
+    files = [root] if root.is_file() else sorted(root.rglob("*"))
+    for p in files:
+        if matches >= max_matches:
+            break
+        if not p.is_file() or any(part in skip_dirs for part in p.parts):
+            continue
+        try:
+            if p.stat().st_size > 1024 * 1024:
+                continue
+            raw = p.read_bytes()
+            if b"\x00" in raw[:4096]:
+                continue
+            text = raw.decode("utf-8", "replace")
+        except Exception:
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            if rx.search(line):
+                print(f"{p}:{i}:{line[:200]}")
+                matches += 1
+                if matches >= max_matches:
+                    break
+if matches >= max_matches:
+    print(f"[truncated at {max_matches} matches]", file=sys.stderr)
+raise SystemExit(0 if matches else 1)

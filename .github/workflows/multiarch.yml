@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: set
-        run: echo "base=$(jq -c '.' bases/qwen3.5-0.8b-abliterated.json)" >> "$GITHUB_OUTPUT"
+        run: echo "base=$(jq -c '.' bases/holoio-qwen3.5-0.8b-abliterated-v3.json)" >> "$GITHUB_OUTPUT"
 
   image-core:
     needs: prepare
@@ -47,10 +47,10 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           push: true
-          tags: ghcr.io/staccdotsol/holoio-userland:qwen3.5-0.8b-abliterated-${{ matrix.suffix }}
+          tags: ghcr.io/staccdotsol/holoio-userland:holoio-qwen3.5-0.8b-abliterated-v3-${{ matrix.suffix }}
           build-args: |
-            BASE_ID=qwen3.5-0.8b-abliterated
-            BASE_NAME=Qwen3.5-0.8B abliterated
+            BASE_ID=holoio-qwen3.5-0.8b-abliterated-v3
+            BASE_NAME=HoloIO Qwen3.5-0.8B abliterated v3
             ABLITERATED=true
 
   manifest-core:
@@ -66,12 +66,12 @@ jobs:
       - name: Create multiarch manifest (amd64 + arm64)
         run: |
           BASE=ghcr.io/staccdotsol/holoio-userland
-          TAGS="-t ${BASE}:qwen3.5-0.8b-abliterated -t ${BASE}:latest -t ${BASE}:edge"
+          TAGS="-t ${BASE}:holoio-qwen3.5-0.8b-abliterated-v3 -t ${BASE}:latest -t ${BASE}:edge"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then TAGS="${TAGS} -t ${BASE}:${GITHUB_REF_NAME}"; fi
           docker buildx imagetools create $TAGS \
-            "${BASE}:qwen3.5-0.8b-abliterated-amd64" \
-            "${BASE}:qwen3.5-0.8b-abliterated-arm64"
-          docker buildx imagetools inspect "${BASE}:qwen3.5-0.8b-abliterated"
+            "${BASE}:holoio-qwen3.5-0.8b-abliterated-v3-amd64" \
+            "${BASE}:holoio-qwen3.5-0.8b-abliterated-v3-arm64"
+          docker buildx imagetools inspect "${BASE}:holoio-qwen3.5-0.8b-abliterated-v3"
 
   image-extra:
     needs: prepare
@@ -111,8 +111,8 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           push: true
-          tags: ghcr.io/staccdotsol/holoio-userland:qwen3.5-0.8b-abliterated-${{ matrix.suffix }}
+          tags: ghcr.io/staccdotsol/holoio-userland:holoio-qwen3.5-0.8b-abliterated-v3-${{ matrix.suffix }}
           build-args: |
-            BASE_ID=qwen3.5-0.8b-abliterated
-            BASE_NAME=Qwen3.5-0.8B abliterated
+            BASE_ID=holoio-qwen3.5-0.8b-abliterated-v3
+            BASE_NAME=HoloIO Qwen3.5-0.8B abliterated v3
             ABLITERATED=true

@@ -7,12 +7,12 @@ set -euo pipefail
 REPO="${1:-/tmp/holoio-userland-src}"
 B="${2:-/tmp/holoio-userland-build}"
 OUT="${3:-/tmp/holoio-userland-out}"
-BASE_ID="qwen3.5-0.8b-abliterated"
-BASE_NAME="Qwen3.5-0.8B abliterated"
-MODEL_FILE="$B/Qwen3.5-0.8B-abliterated.Q4_K_M.gguf"
-MODEL_SHA="9d1fb8d52e9be4e3c59188a38c14ff2d3d5e0a5790ac26207fbf9eda815a1be9"
-MODEL_REPO="mradermacher/Qwen3.5-0.8B-abliterated-GGUF"
-MODEL_REV="c6e6487a2beee3a7aac559528a20fa88dbc8aa2e"
+BASE_ID="holoio-qwen3.5-0.8b-abliterated-v3"
+BASE_NAME="HoloIO Qwen3.5-0.8B abliterated v3"
+MODEL_FILE="$B/HoloIO-Qwen3.5-0.8B-abliterated-v3-Q4_K_M.gguf"
+MODEL_SHA="98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b"
+MODEL_REPO="holoio/abliteration-v3 (derived from Qwen/Qwen3.5-0.8B)"
+MODEL_REV="ebca7491437fb04336724842adde7e993a2b4a1e"
 ALPINE="$B/alpine-base"
 ROOTFS="$B/rootfs"
 
@@ -21,7 +21,10 @@ echo "$MODEL_SHA  $MODEL_FILE" | sha256sum -c -
 echo "== preparing Alpine chroot build tools"
 [ -e "$ALPINE/dev/null" ] || mknod -m 666 "$ALPINE/dev/null" c 1 3
 cp /etc/resolv.conf "$ALPINE/etc/resolv.conf"
-chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod curl ethtool parted e2fsprogs dosfstools grub grub-efi mtools pciutils usbutils ca-certificates >/tmp/holoio-userland-chroot-apk.log 2>&1
+chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod curl ethtool parted e2fsprogs dosfstools grub grub-efi mtools pciutils usbutils ca-certificates wipefs partx blkid >/tmp/holoio-userland-chroot-apk.log 2>&1 || true
+for b in /sbin/ip /sbin/dhcpcd /sbin/blkid /sbin/wipefs /sbin/blockdev /usr/bin/curl /usr/bin/grub-mkrescue /usr/bin/grub-mkstandalone /usr/sbin/parted /usr/sbin/partprobe /usr/sbin/partx /sbin/mkfs.fat /sbin/mkfs.ext4; do
+  [ -e "$ALPINE$b" ] || { echo "missing required baked tool $b"; exit 1; }
+done
 mkdir -p "$ALPINE/src/llama.cpp"
 if [ ! -d "$B/llama.cpp/.git" ]; then
   git clone --depth 1 -q https://github.com/ggml-org/llama.cpp.git "$B/llama.cpp"
@@ -48,13 +51,14 @@ chroot "$ROOTFS" /sbin/apk del --no-cache build-base cmake linux-headers 2>/dev/
 chroot "$ROOTFS" /sbin/apk add --no-cache libstdc++ libgcc libgomp >/dev/null 2>&1 || true
 chroot "$ROOTFS" /sbin/depmod -a >/dev/null 2>&1 || true
 rm -rf "$ROOTFS/var/cache/apk"/* "$ROOTFS/tmp"/* 2>/dev/null || true
-mkdir -p "$ROOTFS/models" "$ROOTFS/etc/holoio" "$ROOTFS/usr/local/bin" "$ROOTFS/var/lib/holoio" "$ROOTFS/home/ai/workspace" "$ROOTFS/tmp" "$ROOTFS/run" "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys"
+mkdir -p "$ROOTFS/models" "$ROOTFS/etc/holoio" "$ROOTFS/usr/local/bin" "$ROOTFS/opt/holoio/tools" "$ROOTFS/var/lib/holoio" "$ROOTFS/home/ai/workspace/tools" "$ROOTFS/tmp" "$ROOTFS/run" "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys"
 install -m 755 "$ALPINE/src/llama.cpp/build/bin/llama-completion" "$ROOTFS/usr/local/bin/llama-completion"
 install -m 644 "$MODEL_FILE" "$ROOTFS/models/model.gguf"
 install -m 755 "$REPO/agent/userland_agent.py" "$ROOTFS/usr/local/bin/userland_agent.py"
 install -m 755 "$REPO/agent/tool_runner.py" "$ROOTFS/usr/local/bin/tool_runner.py"
 install -m 755 "$REPO/agent/installer.py" "$ROOTFS/usr/local/bin/installer.py"
 install -m 755 "$REPO/rootfs/init" "$ROOTFS/init"
+install -m 755 "$REPO"/rootfs/tools/* "$ROOTFS/opt/holoio/tools/"
 install -m 644 "$REPO/etc/boot.task" "$ROOTFS/etc/holoio/boot.task"
 install -m 644 "$REPO/etc/passwd" "$ROOTFS/etc/passwd"
 install -m 644 "$REPO/etc/group" "$ROOTFS/etc/group"
@@ -65,7 +69,9 @@ cat > "$ROOTFS/etc/holoio/model.json" <<EOF
   "schema": "holoio/userland-model/1",
   "base": "$BASE_NAME",
   "base_id": "$BASE_ID",
+  "upstream_base": "Qwen/Qwen3.5-0.8B",
   "abliterated": true,
+  "abliterated_by": "HoloIO",
   "format": "gguf",
   "quant": "Q4_K_M",
   "sha256": "$MODEL_SHA",
@@ -77,11 +83,12 @@ cat > "$ROOTFS/etc/holoio/model.json" <<EOF
 }
 EOF
 cp "$ROOTFS/etc/holoio/model.json" "$OUT/model.json"
-mkdir -p "$ROOTFS/home/ai/workspace" "$ROOTFS/var/lib/holoio" "$ROOTFS/home/aitools" "$ROOTFS/home/ai/.toolhome"
+mkdir -p "$ROOTFS/home/ai/workspace/tools" "$ROOTFS/var/lib/holoio" "$ROOTFS/home/aitools" "$ROOTFS/home/ai/.toolhome"
 chown -R 1000:1000 "$ROOTFS/home/ai" "$ROOTFS/var/lib/holoio"
 chown -R 1002:1002 "$ROOTFS/home/ai/workspace" "$ROOTFS/home/aitools" "$ROOTFS/home/ai/.toolhome"
 chmod 700 "$ROOTFS/var/lib/holoio" "$ROOTFS/home/ai/.toolhome"
 chmod 755 "$ROOTFS/init" "$ROOTFS/usr/local/bin/userland_agent.py" "$ROOTFS/usr/local/bin/llama-completion"
+chmod 755 "$ROOTFS"/opt/holoio/tools/*
 chmod 4755 "$ROOTFS/usr/bin/bwrap" 2>/dev/null || true
 # verify binary runtime deps inside the rootfs
 chroot "$ROOTFS" /usr/bin/ldd /usr/local/bin/llama-completion > "$OUT/llama_ldd.txt" 2>&1 || true
@@ -99,11 +106,15 @@ mkdir -p "$ISO_ROOT/boot/grub"
 cp "$OUT/vmlinuz-virt" "$ISO_ROOT/boot/vmlinuz-virt"
 cp "$OUT/initramfs-holoio-userland.cpio.gz" "$ISO_ROOT/boot/initramfs.cpio.gz"
 cat > "$ISO_ROOT/boot/grub/grub.cfg" <<'EOF'
-set timeout=0
+set timeout=1
 set default=0
-set timeout_style=hidden
+set timeout_style=menu
 menuentry "HoloIO Userland" {
   linux /boot/vmlinuz-virt console=tty0 console=ttyS0 quiet
+  initrd /boot/initramfs.cpio.gz
+}
+menuentry "HoloIO Userland Install (WIPES first disk)" {
+  linux /boot/vmlinuz-virt console=tty0 console=ttyS0 quiet holoio.install=1
   initrd /boot/initramfs.cpio.gz
 }
 EOF

@@ -2,7 +2,7 @@
 # GitHub Actions / Linux Docker artifact builder: one pinned abliterated base, host arch.
 # Produces Docker image e2e log, rootfs export, kernel, initramfs, rootfs tar, GRUB ISO, SHA256SUMS.
 set -euo pipefail
-BASE_JSON="${BASE_JSON:-bases/qwen3.5-0.8b-abliterated.json}"
+BASE_JSON="${BASE_JSON:-bases/holoio-qwen3.5-0.8b-abliterated-v3.json}"
 OUT="${OUT:-dist}"
 eval "$(python3 - "$BASE_JSON" <<'PY'
 import json, shlex, sys
@@ -41,11 +41,15 @@ mkdir -p "$OUT/iso_root/boot/grub"
 cp "$OUT/vmlinuz-virt" "$OUT/iso_root/boot/vmlinuz-virt"
 cp "$OUT/initramfs-holoio-userland.cpio.gz" "$OUT/iso_root/boot/initramfs.cpio.gz"
 cat > "$OUT/iso_root/boot/grub/grub.cfg" <<EOF
-set timeout=0
+set timeout=1
 set default=0
-set timeout_style=hidden
+set timeout_style=menu
 menuentry "HoloIO Userland" {
   linux /boot/vmlinuz-virt console=tty0 console=${CONSOLE} quiet
+  initrd /boot/initramfs.cpio.gz
+}
+menuentry "HoloIO Userland Install (WIPES first disk)" {
+  linux /boot/vmlinuz-virt console=tty0 console=${CONSOLE} quiet holoio.install=1
   initrd /boot/initramfs.cpio.gz
 }
 EOF

@@ -1,0 +1,33 @@
+#!/usr/bin/python3
+"""model PROMPT: run one short completion on the local baked HoloIO model."""
+import os
+import subprocess
+import sys
+
+prompt = " ".join(sys.argv[1:]).strip()
+if not prompt:
+    prompt = sys.stdin.read().strip()
+if not prompt:
+    print("usage: model PROMPT (or pipe prompt on stdin)", file=sys.stderr)
+    raise SystemExit(2)
+llama = os.environ.get("HOLOIO_LLAMA_BIN", "/usr/local/bin/llama-completion")
+model = os.environ.get("HOLOIO_MODEL", "/models/model.gguf")
+full = (
+    "<|im_start|>system\nYou are the HoloIO Userland local model tool. Answer in one short sentence; do not think step by step.<|im_end|>\n"
+    "<|im_start|>user\n" + prompt[:1200] + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+)
+cmd = [llama, "-m", model, "-p", full, "-n", "80", "--temp", "0", "--seed", "1", "-c", "512", "-t", "2",
+       "--no-display-prompt", "--simple-io", "-no-cnv", "--no-warmup"]
+try:
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=100)
+except Exception as e:
+    print(f"model: {type(e).__name__}: {e}", file=sys.stderr)
+    raise SystemExit(1)
+if res.returncode != 0:
+    print(f"model: llama-completion exit {res.returncode}: {(res.stderr or res.stdout)[-400:]}", file=sys.stderr)
+    raise SystemExit(1)
+out = res.stdout.strip()
+for marker in ("<|im_end|>", "<|endoftext|>"):
+    if marker in out:
+        out = out.split(marker, 1)[0]
+print(out.strip())

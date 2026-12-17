@@ -1,0 +1,46 @@
+#!/usr/bin/python3
+"""pkg [list|count|search TERM|modules]: inspect baked packages/modules offline."""
+import pathlib
+import sys
+
+
+def packages():
+    db = pathlib.Path("/lib/apk/db/installed")
+    out = {}
+    if not db.exists():
+        return out
+    name = ver = None
+    for line in db.read_text(errors="replace").splitlines():
+        if line.startswith("P:"):
+            name = line[2:].strip()
+        elif line.startswith("V:"):
+            ver = line[2:].strip()
+        elif line == "" and name:
+            out[name] = ver or ""
+            name = ver = None
+    if name:
+        out[name] = ver or ""
+    return out
+
+
+args = sys.argv[1:]
+cmd = args[0] if args else "list"
+pkgs = packages()
+if cmd == "count":
+    print(len(pkgs))
+elif cmd == "modules":
+    mods = sorted(p.name for p in pathlib.Path("/lib/modules").rglob("*.ko*")) if pathlib.Path("/lib/modules").exists() else []
+    print("\n".join(mods[:300]))
+    if len(mods) > 300:
+        print(f"[truncated {len(mods)} modules]", file=sys.stderr)
+elif cmd == "search":
+    term = " ".join(args[1:]).lower()
+    for n in sorted(pkgs):
+        if term in n.lower():
+            print(f"{n} {pkgs[n]}")
+elif cmd == "list":
+    for n in sorted(pkgs):
+        print(f"{n} {pkgs[n]}")
+else:
+    print("usage: pkg [list|count|search TERM|modules]", file=sys.stderr)
+    raise SystemExit(2)

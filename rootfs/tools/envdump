@@ -1,0 +1,28 @@
+#!/usr/bin/python3
+"""envdump: JSON of uid/gid, cwd, uname, selected env, and tool directories."""
+import json
+import os
+import pathlib
+import platform
+import pwd
+
+dirs = ["/opt/holoio/tools", str(pathlib.Path.cwd() / "tools"), "/home/ai/workspace/tools"]
+tools = {}
+for d in dirs:
+    p = pathlib.Path(d)
+    if p.is_dir():
+        tools[d] = sorted(x.name for x in p.iterdir() if x.is_file() and os.access(x, os.X_OK))
+try:
+    user = pwd.getpwuid(os.getuid()).pw_name
+except Exception:
+    user = str(os.getuid())
+print(json.dumps({
+    "uid": os.getuid(),
+    "gid": os.getgid(),
+    "user": user,
+    "cwd": str(pathlib.Path.cwd()),
+    "home": os.environ.get("HOME"),
+    "path": os.environ.get("PATH"),
+    "uname": platform.uname()._asdict(),
+    "tools": tools,
+}, sort_keys=True))

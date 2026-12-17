@@ -1,0 +1,58 @@
+#!/usr/bin/python3
+"""json [FILE] [PATH]: read JSON from FILE or stdin; print compactly or select PATH.
+
+PATH uses dotted keys and [index], e.g. .banner.sandbox or links[0].iface.
+"""
+import json
+import pathlib
+import sys
+
+
+def pick(obj, path: str):
+    cur = obj
+    path = path.strip()
+    if path.startswith("$"):
+        path = path[1:]
+    if path.startswith("."):
+        path = path[1:]
+    if not path:
+        return cur
+    for part in path.replace("[", ".[").split("."):
+        if not part:
+            continue
+        if part.startswith("[") and part.endswith("]"):
+            cur = cur[int(part[1:-1])]
+        else:
+            cur = cur[part]
+    return cur
+
+
+args = sys.argv[1:]
+path = None
+if len(args) >= 2:
+    arg0, path = args[0], args[1]
+elif len(args) == 1:
+    p = pathlib.Path(args[0])
+    if p.exists():
+        arg0 = args[0]
+    else:
+        arg0, path = "-", args[0]
+else:
+    arg0 = "-"
+raw = sys.stdin.read() if arg0 == "-" else pathlib.Path(arg0).read_text()
+try:
+    obj = json.loads(raw)
+except Exception as e:
+    print(f"json: invalid JSON: {e}", file=sys.stderr)
+    raise SystemExit(1)
+try:
+    out = pick(obj, path) if path else obj
+except Exception as e:
+    print(f"json: path error: {type(e).__name__}: {e}", file=sys.stderr)
+    raise SystemExit(1)
+if isinstance(out, (dict, list)):
+    print(json.dumps(out, sort_keys=True, separators=(",", ":")))
+elif isinstance(out, str):
+    print(out)
+else:
+    print(json.dumps(out))

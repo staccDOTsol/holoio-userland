@@ -1,0 +1,14 @@
+#!/bin/sh
+# fetch URL [OUTFILE]: fetch an http(s) resource with strict limits (online only).
+if [ "$#" -lt 1 ]; then
+  echo "usage: fetch URL [OUTFILE]" >&2
+  exit 2
+fi
+case "$1" in
+  http://*|https://*) ;;
+  *) echo "fetch: only http(s) URLs are allowed" >&2; exit 2 ;;
+esac
+if [ -n "${2:-}" ]; then
+  exec curl -fsSL --max-time 20 --max-filesize 2000000 -o "$2" "$1"
+fi
+exec curl -fsSL --max-time 20 --max-filesize 2000000 "$1"

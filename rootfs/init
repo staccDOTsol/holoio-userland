@@ -10,7 +10,7 @@ mountpoint -q /tmp 2>/dev/null || mount -t tmpfs tmpfs /tmp 2>/dev/null || true
 # Make the root mount private so Bubblewrap can pivot_root in the initramfs VM.
 mount --make-rprivate / 2>/dev/null || true
 # Load storage drivers early so installer and persistent state can see disks.
-for m in virtio_blk virtio_pci virtio_scsi sd_mod nvme nvme_core; do
+for m in virtio_blk virtio_pci virtio_scsi sd_mod nvme nvme_core sr_mod cdrom ata_piix ata_generic ahci libata isofs ext4 vfat nls_iso8859_1 nls_utf8; do
   modprobe "$m" >/dev/null 2>&1 || true
 done
 sleep 1 2>/dev/null || true
@@ -38,7 +38,7 @@ if [ -n "$INSTALL_DISK" ]; then
   exit $IRC
 fi
 
-mkdir -p /var/lib/holoio /home/ai/workspace /tmp /run /run/holoio
+mkdir -p /var/lib/holoio /home/ai/workspace/tools /tmp /run /run/holoio
 chown 1002:1002 /run/holoio 2>/dev/null || chmod 777 /run/holoio 2>/dev/null || true
 mkdir -p /dev /proc /sys /dev/pts 2>/dev/null || true
 mkdir -p /home/ai/.toolhome /home/aitools
@@ -53,10 +53,10 @@ if command -v blkid >/dev/null 2>&1; then
 fi
 if [ -n "$STATE_DEV" ]; then
   if mount -t ext4 "$STATE_DEV" /var/lib/holoio 2>/dev/null; then
-    mkdir -p /var/lib/holoio/workspace 2>/dev/null || true
+    mkdir -p /var/lib/holoio/workspace/tools 2>/dev/null || true
     mount --bind /var/lib/holoio/workspace /home/ai/workspace 2>/dev/null || true
     chown -R 1000:1000 /var/lib/holoio 2>/dev/null || true
-    chown 1002:1002 /var/lib/holoio/workspace 2>/dev/null || true
+    chown -R 1002:1002 /var/lib/holoio/workspace 2>/dev/null || true
     chmod 700 /var/lib/holoio 2>/dev/null || true
   fi
 fi

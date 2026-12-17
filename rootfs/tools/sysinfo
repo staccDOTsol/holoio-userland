@@ -1,0 +1,76 @@
+#!/usr/bin/python3
+"""sysinfo: compact JSON snapshot of machine topology and resources."""
+import json
+import os
+import pathlib
+import platform
+
+
+def read(path: str) -> str:
+    try:
+        return pathlib.Path(path).read_text(errors="replace").strip()
+    except Exception:
+        return ""
+
+
+cpu = ""
+for line in read("/proc/cpuinfo").splitlines():
+    if line.lower().startswith(("model name", "hardware")):
+        cpu = line.split(":", 1)[1].strip()
+        break
+mem = {}
+for line in read("/proc/meminfo").splitlines():
+    if ":" in line:
+        k, v = line.split(":", 1)
+        parts = v.strip().split()
+        if parts and parts[0].isdigit():
+            mem[k] = int(parts[0])
+disks = []
+block_dir = pathlib.Path("/sys/class/block")
+if block_dir.exists():
+    for p in sorted(block_dir.iterdir()):
+        if p.name.startswith("loop"):
+            continue
+        try:
+            size = int((p / "size").read_text().strip()) * 512
+        except Exception:
+            size = 0
+        disks.append({"name": p.name, "size_mb": size // 1048576})
+net = []
+net_dir = pathlib.Path("/sys/class/net")
+if net_dir.exists():
+    for p in sorted(net_dir.iterdir()):
+        try:
+            state = (p / "operstate").read_text().strip()
+        except Exception:
+            state = "unknown"
+        net.append({"iface": p.name, "state": state})
+gpus = []
+drm = pathlib.Path("/sys/class/drm")
+if drm.exists():
+    gpus = [p.name for p in sorted(drm.glob("card[0-9]*")) if not p.name.startswith("card0-")]
+uptime = 0.0
+try:
+    uptime = float(read("/proc/uptime").split()[0])
+except Exception:
+    pass
+online = False
+for line in read("/proc/net/route").splitlines()[1:]:
+    cols = line.split()
+    if len(cols) > 2 and cols[1] == "00000000" and cols[2] != "00000000":
+        online = True
+print(json.dumps({
+    "arch": platform.machine(),
+    "kernel": platform.release(),
+    "hostname": platform.node(),
+    "cpu": cpu[:120],
+    "cpu_count": os.cpu_count() or 1,
+    "mem_total_kb": mem.get("MemTotal", 0),
+    "mem_available_kb": mem.get("MemAvailable", mem.get("MemFree", 0)),
+    "disks": disks,
+    "net": net,
+    "gpus": gpus,
+    "online": online,
+    "uptime_s": round(uptime, 1),
+    "uid": os.getuid(),
+}, sort_keys=True))

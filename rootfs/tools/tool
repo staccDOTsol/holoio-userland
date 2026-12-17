@@ -1,0 +1,67 @@
+#!/usr/bin/python3
+"""tool [list|show NAME|run NAME ARGS...]: list and invoke default or invented tools.
+
+Default tools live in /opt/holoio/tools (baked minimum set). Invented tools
+live in <cwd>/tools or /home/ai/workspace/tools and override same-named defaults.
+"""
+import os
+import pathlib
+import sys
+
+
+def dirs():
+    cwd = pathlib.Path.cwd()
+    out = [cwd / "tools", pathlib.Path("/home/ai/workspace/tools"), pathlib.Path("/opt/holoio/tools")]
+    seen = []
+    for d in out:
+        try:
+            rd = d.resolve()
+        except Exception:
+            rd = d
+        if rd not in seen:
+            seen.append(rd)
+    return seen
+
+
+def find(name: str):
+    if "/" in name or name in ("", ".", ".."):
+        return None
+    for d in dirs():
+        p = d / name
+        if p.is_file() and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+args = sys.argv[1:]
+cmd = args[0] if args else "list"
+if cmd in ("list", "ls"):
+    for d in dirs():
+        if not d.is_dir():
+            continue
+        names = sorted(x.name for x in d.iterdir() if x.is_file() and os.access(x, os.X_OK))
+        print(f"{d}: {' '.join(names) if names else '(empty)'}")
+elif cmd == "show":
+    if len(args) < 2:
+        print("usage: tool show NAME", file=sys.stderr)
+        raise SystemExit(2)
+    p = find(args[1])
+    if not p:
+        print(f"tool: not found: {args[1]}", file=sys.stderr)
+        raise SystemExit(1)
+    print(p.read_text(errors="replace")[:4000])
+elif cmd == "run":
+    if len(args) < 2:
+        print("usage: tool run NAME [ARGS...]", file=sys.stderr)
+        raise SystemExit(2)
+    p = find(args[1])
+    if not p:
+        print(f"tool: not found: {args[1]}", file=sys.stderr)
+        raise SystemExit(1)
+    os.execv(str(p), [str(p)] + args[2:])
+else:
+    p = find(cmd)
+    if not p:
+        print(f"tool: not found: {cmd}; try: tool list", file=sys.stderr)
+        raise SystemExit(1)
+    os.execv(str(p), [str(p)] + args[1:])

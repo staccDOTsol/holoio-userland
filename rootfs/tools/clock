@@ -1,0 +1,19 @@
+#!/usr/bin/python3
+"""clock: UTC/local ISO time, unix epoch, uptime."""
+import datetime
+import json
+import pathlib
+import time
+
+now = datetime.datetime.now(datetime.timezone.utc)
+uptime = None
+try:
+    uptime = float(pathlib.Path("/proc/uptime").read_text().split()[0])
+except Exception:
+    pass
+print(json.dumps({
+    "utc": now.isoformat().replace("+00:00", "Z"),
+    "epoch": int(time.time()),
+    "local": datetime.datetime.now().isoformat(timespec="seconds"),
+    "uptime_s": round(uptime, 1) if uptime is not None else None,
+}, sort_keys=True))

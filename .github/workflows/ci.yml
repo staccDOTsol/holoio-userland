@@ -22,8 +22,12 @@ jobs:
         run: python3 -m pip install --quiet cryptography
       - name: Static checks
         run: |
-          python3 -m py_compile agent/userland_agent.py scripts/verify_receipt.py scripts/e2e_summary.py
+          python3 -m py_compile agent/userland_agent.py agent/tool_runner.py agent/installer.py scripts/verify_receipt.py scripts/e2e_summary.py
           python3 - <<'PY'
+          import pathlib
+          tools = sorted(p.name for p in pathlib.Path('rootfs/tools').iterdir() if p.is_file())
+          assert len(tools) == 13, f'expected 13 baked tools, found {tools}'
+          print('baked tools:', ' '.join(tools))
           import json, glob
           for p in glob.glob('bases/*.json'):
               d = json.load(open(p))

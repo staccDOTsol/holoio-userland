@@ -3,7 +3,9 @@
 
 Runs as a separate uid (1002) with its own Unix socket. The signer/agent (uid
 1000) can ask it to run shell commands in the workspace; it cannot read the
-signer key or receipts (owned by uid 1000, mode 700). No root, no network.
+signer key or receipts (owned by uid 1000, mode 700). No root. Network is only
+usable when the machine itself has connectivity; offline tools work anyway.
+The baked tools are a minimum seed: the agent can compose or invent new ones.
 """
 from __future__ import annotations
 
@@ -17,9 +19,12 @@ import time
 SOCK = pathlib.Path(os.environ.get("HOLOIO_TOOL_SOCKET", "/run/holoio/tool.sock"))
 WORKSPACE = pathlib.Path(os.environ.get("HOLOIO_WORKSPACE", "/home/ai/workspace"))
 ENV = {
-    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "PATH": "/home/ai/workspace/tools:/opt/holoio/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "HOME": "/home/aitools",
     "USER": "aitools",
+    "TMPDIR": "/tmp",
+    "HOLOIO_MODEL": "/models/model.gguf",
+    "HOLOIO_LLAMA_BIN": "/usr/local/bin/llama-completion",
 }
 
 
@@ -62,6 +67,7 @@ def main() -> int:
     os.chmod(SOCK, 0o666)
     srv.listen(8)
     WORKSPACE.mkdir(parents=True, exist_ok=True)
+    (WORKSPACE / "tools").mkdir(parents=True, exist_ok=True)
     while True:
         conn, _ = srv.accept()
         with conn:

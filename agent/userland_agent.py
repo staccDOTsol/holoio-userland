@@ -42,11 +42,19 @@ LLAMA_BIN = os.environ.get("HOLOIO_LLAMA_BIN", "/usr/local/bin/llama-completion"
 MAX_NEW = int(os.environ.get("HOLOIO_MAX_NEW", "180"))
 THREADS = int(os.environ.get("HOLOIO_THREADS", str(min(4, os.cpu_count() or 1))))
 ONESHOT = os.environ.get("HOLOIO_ONESHOT", "") in ("1", "true", "yes")
+CONTEXT_TOKENS = int(os.environ.get("HOLOIO_CONTEXT_TOKENS", "1024"))
+CONTEXT_SAFETY_TOKENS = 48
+TOOLS_DIR = pathlib.Path(os.environ.get("HOLOIO_TOOLS_DIR", "/opt/holoio/tools"))
+INVENTED_TOOLS_DIR = WORKSPACE / "tools"
+TOOL_PATH = f"{INVENTED_TOOLS_DIR}:{TOOLS_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 SYSTEM_PROMPT = (
     "You are HoloIO Userland, the shipped AI and the only user of this Linux machine. Answer directly in one short sentence; do not think step by step. "
-    "You can inspect files and run POSIX sh in /home/ai/workspace by putting a command in a fenced ```sh block. "
-    "Keep replies short. No network is available or needed."
+    "Baked tools/modules/runtime/model are a minimum seed you may compose, extend, or replace. "
+    "Default tools on PATH: sysinfo netcheck fetch calc json hash search files clock envdump pkg model tool. "
+    "Run POSIX sh in /home/ai/workspace via fenced ```sh blocks. "
+    "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
+    "Keep replies short."
 )
 
 TOOL_RE = re.compile(r"```(?:sh|bash|shell)\s*\n(.*?)```", re.S)
@@ -78,7 +86,7 @@ def bwrap_prefix(*, bind_workspace: bool, share_net: bool) -> list[str]:
     args += ["--unshare-all", "--die-with-parent", "--clearenv"]
     if share_net:
         args += ["--share-net"]
-    args += ["--setenv", "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "--setenv", "HOME", "/home/ai"]
+    args += ["--setenv", "PATH", TOOL_PATH, "--setenv", "HOME", "/home/ai"]
     return args
 
 
@@ -261,11 +269,71 @@ def hardware_probe() -> dict:
     }
 
 
-def build_prompt(user_text: str, prior: list[str] | None = None) -> str:
+def estimate_tokens(text: str) -> int:
+    """Conservative token estimate (about 3 chars/token) without a tokenizer dependency."""
+    return max(1, (len(text.encode("utf-8")) + 2) // 3)
+
+
+def prompt_char_budget(max_new: int = MAX_NEW) -> int:
+    budget_tokens = max(256, CONTEXT_TOKENS - max_new - CONTEXT_SAFETY_TOKENS)
+    overhead = estimate_tokens(SYSTEM_PROMPT) + 24
+    return max(180, (budget_tokens - overhead) * 3)
+
+
+def compact_text(text: str, max_chars: int) -> str:
+    """Head+tail compaction with an explicit marker so long prompts cannot overflow."""
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    marker = f"\n[...compacted {len(text) - max_chars} chars...]\n"
+    keep = max(80, max_chars - len(marker))
+    if keep >= len(text):
+        return text
+    head = keep * 2 // 3
+    tail = keep - head
+    return text[:head] + marker + (text[-tail:] if tail > 0 else "")
+
+
+def build_prompt(user_text: str, max_new: int = MAX_NEW, max_user_chars: int | None = None) -> str:
     # Qwen3.5 chat template: closed empty think block disables analysis; output is the answer only.
+    limit = prompt_char_budget(max_new) if max_user_chars is None else max(96, min(max_user_chars, prompt_char_budget(max_new)))
+    user_text = compact_text(user_text, limit)
     parts = [f"<|im_start|>system\n{SYSTEM_PROMPT}<|im_end|>\n"]
     parts.append(f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
-    return "".join(parts)
+    full = "".join(parts)
+    while estimate_tokens(full) + max_new > CONTEXT_TOKENS and len(user_text) > 120:
+        limit = max(96, int(len(user_text) * 0.75))
+        user_text = compact_text(user_text, limit)
+        parts = [f"<|im_start|>system\n{SYSTEM_PROMPT}<|im_end|>\n", f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"]
+        full = "".join(parts)
+    return full
+
+
+def prepare_prompt(user_text: str, max_new: int = MAX_NEW, factor: float = 1.0) -> tuple[str, dict]:
+    limit = max(128, int(prompt_char_budget(max_new) * factor))
+    full = build_prompt(user_text, max_new=max_new, max_user_chars=limit)
+    sent_user = full.split("<|im_start|>user\n", 1)[1].split("<|im_end|>", 1)[0]
+    info = {
+        "context_tokens": CONTEXT_TOKENS,
+        "max_new": max_new,
+        "orig_chars": len(user_text),
+        "sent_chars": len(sent_user),
+        "prompt_chars": len(full),
+        "prompt_tokens_est": estimate_tokens(full),
+        "compacted": len(sent_user) < len(user_text),
+        "factor": factor,
+    }
+    return full, info
+
+
+def list_executables(directory: pathlib.Path) -> list[str]:
+    try:
+        return sorted(p.name for p in directory.iterdir() if p.is_file() and os.access(p, os.X_OK))
+    except Exception:
+        return []
+
+
+def available_tools() -> dict:
+    return {"default": list_executables(TOOLS_DIR), "invented": list_executables(INVENTED_TOOLS_DIR)}
 
 
 def clean_completion(text: str, prompt: str) -> str:
@@ -292,7 +360,7 @@ def run_completion(prompt: str, max_new: int = MAX_NEW) -> str:
         "-n", str(max_new),
         "--temp", "0",
         "--seed", "1",
-        "-c", "1024",
+        "-c", str(CONTEXT_TOKENS),
         "-t", str(THREADS),
         "--no-display-prompt",
         "--simple-io",
@@ -341,7 +409,7 @@ def run_tool_blocks(text: str) -> list[dict]:
                     capture_output=True,
                     text=True,
                     timeout=15,
-                    env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/home/ai", "PWD": str(WORKSPACE)},
+                    env={"PATH": TOOL_PATH, "HOME": "/home/ai", "PWD": str(WORKSPACE), "HOLOIO_MODEL": str(MODEL_PATH), "HOLOIO_LLAMA_BIN": LLAMA_BIN},
                 )
                 out = (proc.stdout + proc.stderr)[:2000]
                 rec = {
@@ -371,6 +439,8 @@ class UserlandAgent:
         self.boot_id = uuid.uuid4().hex
         self.turn = 0
         self.prior: list[str] = []
+        self.default_tools = list_executables(TOOLS_DIR)
+        self.known_invented = set(list_executables(INVENTED_TOOLS_DIR))
         self.hw = hardware_probe()
         ALLOW_NET = bool(self.hw.get("online"))
         SANDBOX_OK = sandbox_probe()
@@ -425,15 +495,51 @@ class UserlandAgent:
             "arch": hw["arch"],
             "kernel": hw["kernel"],
             "llama_bin": LLAMA_BIN,
+            "default_tools": len(self.default_tools),
+            "invented_tools": len(self.known_invented),
         }
         emit("HOLOIO_USERLAND_BANNER", banner)
         return banner
 
+    def scan_invented_tools(self) -> list[dict]:
+        now = set(list_executables(INVENTED_TOOLS_DIR))
+        new_tools = []
+        for name in sorted(now - self.known_invented):
+            path = INVENTED_TOOLS_DIR / name
+            try:
+                data = path.read_bytes()
+                rec = {"name": name, "path": str(path), "size": len(data), "sha256": sha256_hex(data)}
+            except Exception as e:
+                rec = {"name": name, "path": str(path), "error": f"{type(e).__name__}: {e}"}
+            new_tools.append(rec)
+            emit("HOLOIO_USERLAND_TOOL_INVENTED", rec)
+        self.known_invented = now
+        return new_tools
+
     def do_turn(self, prompt: str, source: str = "boot") -> dict:
         self.turn += 1
-        full = build_prompt(prompt, self.prior)
-        output = run_completion(full)
+        full = ""
+        ctx_info: dict = {}
+        output: str | None = None
+        last_err = ""
+        # Normal prompt budget first; if the model still rejects it, compact harder and retry.
+        for i, factor in enumerate((1.0, 0.5, 0.2)):
+            full, ctx_info = prepare_prompt(prompt, max_new=MAX_NEW, factor=factor)
+            if i == 0 and ctx_info.get("compacted"):
+                emit("HOLOIO_USERLAND_CONTEXT_COMPACT", {"turn": self.turn, **ctx_info})
+            try:
+                output = run_completion(full, max_new=MAX_NEW)
+                if i > 0:
+                    emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "compacted_retry", "attempt": i + 1, "recovered": True, **ctx_info})
+                break
+            except Exception as e:
+                last_err = f"{type(e).__name__}: {e}"
+                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "retry_compact", "attempt": i + 1, "recovered": False, "error": last_err[-300:], **ctx_info})
+                output = None
+        if output is None:
+            raise RuntimeError(f"model failed after compact retries: {last_err[-300:]}")
         tools = run_tool_blocks(output)
+        invented = self.scan_invented_tools()
         out_bytes = output.encode("utf-8")
         payload = {
             "v": 1,
@@ -462,18 +568,27 @@ class UserlandAgent:
             "receipt": receipt,
             "receipt_payload": payload,
             "tool_calls": tools,
+            "invented_tools": invented,
+            "context": ctx_info,
             "offline": True,
             "user": "ai",
         }
         append_jsonl(STATE_DIR / "receipts.jsonl", rec)
         emit("HOLOIO_USERLAND_TURN", rec)
-        self.prior.append(prompt)
+        # Bounded local memory: prior is a small rotating tail, never sent as growing context.
+        self.prior.append(prompt[:300])
         if output:
-            self.prior.append(output[:500])
+            self.prior.append(output[:300])
+        self.prior = self.prior[-4:]
+        try:
+            if JOURNAL_PATH.exists() and JOURNAL_PATH.stat().st_size > 2_000_000:
+                JOURNAL_PATH.replace(JOURNAL_PATH.with_suffix(".jsonl.1"))
+        except Exception:
+            pass
         return rec
 
     def main(self) -> int:
-        print("HOLOIO USERLAND v0.1.0 :: Qubes + Omarchy userland for HoloIO", flush=True)
+        print("HOLOIO USERLAND v0.2.0 :: Qubes + Omarchy userland for HoloIO", flush=True)
         print(f"ready user=ai uid={os.getuid()} workspace={WORKSPACE} network=offline", flush=True)
         self.boot()
         boot_task = ""
@@ -544,18 +659,24 @@ class UserlandAgent:
                 except Exception:
                     stdin_open = False
             if prompt is None:
-                tail = last_output[-1200:].strip()
-                prompt = ("Standing goal: " + goal + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself.")
-            rec = self.do_turn(prompt, source=source)
+                tail = last_output[-650:].strip()
+                prompt = ("Standing goal: " + goal + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself. Compose or invent tools if useful.")
+            try:
+                rec = self.do_turn(prompt, source=source)
+            except Exception as e:
+                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "drop_turn", "recovered": False, "error": f"{type(e).__name__}: {e}"[-300:]})
+                last_output = "Previous turn failed before producing output. Choose a simpler next step."
+                time.sleep(0.5)
+                continue
             out = str(rec.get("output", ""))
             tools = rec.get("tool_calls") or []
             if tools:
-                extra = " | ".join(f"$ {t.get('cmd')} => {str(t.get('output',''))[:300]}" for t in tools[:2])
-                last_output = (out + "\nTOOL RESULTS: " + extra)[:2000]
+                extra = " | ".join(f"$ {t.get('cmd')} => {str(t.get('output',''))[:240]}" for t in tools[:2])
+                last_output = (out + "\nTOOL RESULTS: " + extra)[:900]
             else:
-                last_output = out[:2000]
+                last_output = out[:900]
             try:
-                append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": source, "goal": goal, "output": out[:1000], "ts": int(time.time())})
+                append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": source, "goal": goal, "output": out[:1000], "compacted": bool(rec.get("context", {}).get("compacted")), "invented_tools": len(rec.get("invented_tools") or []), "ts": int(time.time())})
             except Exception:
                 pass
             time.sleep(0.15)

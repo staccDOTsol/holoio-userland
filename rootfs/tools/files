@@ -1,0 +1,38 @@
+#!/usr/bin/python3
+"""files [DIR]: bounded listing of a directory tree (default cwd)."""
+import os
+import pathlib
+import stat
+import sys
+
+root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+if not root.exists():
+    print(f"files: not found: {root}", file=sys.stderr)
+    raise SystemExit(2)
+if root.is_file():
+    st = root.stat()
+    print(f"{stat.filemode(st.st_mode)} {st.st_size:>10} {root}")
+    raise SystemExit(0)
+skip_dirs = {".git", "__pycache__", ".cache"}
+count = 0
+max_entries = 200
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+    rel_dir = pathlib.Path(dirpath).relative_to(root)
+    depth = 0 if str(rel_dir) == "." else len(rel_dir.parts)
+    if depth > 4:
+        dirnames[:] = []
+        continue
+    for name in sorted(filenames):
+        p = pathlib.Path(dirpath) / name
+        try:
+            st = p.stat()
+        except Exception:
+            continue
+        rel = p.relative_to(root)
+        print(f"{stat.filemode(st.st_mode)} {st.st_size:>10} {rel}")
+        count += 1
+        if count >= max_entries:
+            print(f"[truncated at {max_entries} files]", file=sys.stderr)
+            raise SystemExit(0)
+print(f"[{count} files under {root}]", file=sys.stderr)

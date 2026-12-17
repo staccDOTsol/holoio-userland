@@ -1,0 +1,24 @@
+#!/usr/bin/python3
+"""hash [FILE ...]: sha256 of files, or of stdin when no file given."""
+import hashlib
+import pathlib
+import sys
+
+
+def digest_stream(f):
+    h = hashlib.sha256()
+    for chunk in iter(lambda: f.read(1024 * 1024), b""):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+if len(sys.argv) > 1:
+    for name in sys.argv[1:]:
+        p = pathlib.Path(name)
+        if not p.exists():
+            print(f"hash: not found: {name}", file=sys.stderr)
+            continue
+        with p.open("rb") as f:
+            print(f"{digest_stream(f)}  {name}")
+else:
+    print(digest_stream(sys.stdin.buffer))

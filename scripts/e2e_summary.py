@@ -22,7 +22,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--log", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--model-sha", default="9d1fb8d52e9be4e3c59188a38c14ff2d3d5e0a5790ac26207fbf9eda815a1be9")
+    ap.add_argument("--model-sha", default="98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b")
     ap.add_argument("--mode", default="container")
     ap.add_argument("--serial-log", default="")
     a = ap.parse_args()
