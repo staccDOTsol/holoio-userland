@@ -1,0 +1,59 @@
+{
+  "all_checks_true": true,
+  "banner": {
+    "abliterated": true,
+    "arch": "x86_64",
+    "boot_cairn": "91342aa87b09001ca4f8e5b61ca5a3b7ec67f08ba7c7d6750e31b244e44ad1bb",
+    "boot_cairn_valid": true,
+    "boot_id": "616b2793685440aca38626f4e1bd8cc1",
+    "compartments": [
+      "model",
+      "tools",
+      "signer"
+    ],
+    "default_tools": 13,
+    "invented_tools": 0,
+    "kernel": "6.6.142-0-virt",
+    "llama_bin": "/usr/local/bin/llama-completion",
+    "model": "HoloIO Qwen3.5-0.8B abliterated v3",
+    "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b",
+    "offline": true,
+    "online_checked": true,
+    "pubkey": "3f49860b22c8c373249bc76d0511288c2481e6333ed907a83bef2f83b35dff37",
+    "sandbox": "uid-compartment",
+    "schema": "holoio/userland-banner/1",
+    "uid": 1000,
+    "user": "ai"
+  },
+  "checks": {
+    "banner_abliterated_true": true,
+    "banner_compartments": true,
+    "banner_model_sha_matches": true,
+    "banner_offline_true": true,
+    "banner_present": true,
+    "banner_user_ai_uid_1000": true,
+    "boot_cairn_valid": true,
+    "boot_has_compartment_sandbox": true,
+    "no_errors": true,
+    "no_login_prompt": true,
+    "ready_marker": true,
+    "turn_output_nonempty": true,
+    "turn_present": true,
+    "turn_receipts_valid": true,
+    "turn_user_ai_offline": true
+  },
+  "mode": "boot",
+  "receipt_prefix": "hr1.holoio-userland.eyJiYXNlIjoiSG9sb0lPIFF3ZW4zLjUtMC44QiBhYmxpdGVyYXRlZCB2MyIsImJvZHkiOiJiYTk5N2Q4OGFlOGE2MTUyMThkZDYz",
+  "sample_output": "I have analyzed the machine's topology and found that the current state is offline with no network access, but the system is fully self-contained with 4 CPU cores, 202MB RAM, and no external dependencies. Since the goal is to get out of a networkless situation and use all available tools, I have invented a new tool called `netcheck` that will scan for any external network connections, and I have a",
+  "schema": "holoio/userland-e2e/1",
+  "serial_log_present": false,
+  "turns": [
+    {
+      "body_sha": "ba997d88ae8a615218dd636fff6b16a440dbd580df1af848744af7ba585076d3",
+      "error": null,
+      "ok": true,
+      "receipt_ok": true,
+      "turn": 1
+    }
+  ]
+}

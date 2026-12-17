@@ -1,0 +1,59 @@
+{
+  "all_checks_true": true,
+  "banner": {
+    "abliterated": true,
+    "arch": "x86_64",
+    "boot_cairn": "3f9e87aa75b68d9c741b59e2317b849a541446f35b035ba1061e1c84cf283501",
+    "boot_cairn_valid": true,
+    "boot_id": "806766bdadda450b9519fcc30b34dc6b",
+    "compartments": [
+      "model",
+      "tools",
+      "signer"
+    ],
+    "default_tools": 13,
+    "invented_tools": 0,
+    "kernel": "6.6.142-0-virt",
+    "llama_bin": "/usr/local/bin/llama-completion",
+    "model": "HoloIO Qwen3.5-0.8B abliterated v3",
+    "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b",
+    "offline": true,
+    "online_checked": true,
+    "pubkey": "bab2ce5ec5f9d04cc061957ff46d908a92d78456b88ac14f1f47e69e09e56434",
+    "sandbox": "uid-compartment",
+    "schema": "holoio/userland-banner/1",
+    "uid": 1000,
+    "user": "ai"
+  },
+  "checks": {
+    "banner_abliterated_true": true,
+    "banner_compartments": true,
+    "banner_model_sha_matches": true,
+    "banner_offline_true": true,
+    "banner_present": true,
+    "banner_user_ai_uid_1000": true,
+    "boot_cairn_valid": true,
+    "boot_has_compartment_sandbox": true,
+    "no_errors": true,
+    "no_login_prompt": true,
+    "ready_marker": true,
+    "turn_output_nonempty": true,
+    "turn_present": true,
+    "turn_receipts_valid": true,
+    "turn_user_ai_offline": true
+  },
+  "mode": "boot",
+  "receipt_prefix": "hr1.holoio-userland.eyJiYXNlIjoiSG9sb0lPIFF3ZW4zLjUtMC44QiBhYmxpdGVyYXRlZCB2MyIsImJvZHkiOiIyZDg2ZGMxOTQ4Y2ZkZDgzMWY0MGEz",
+  "sample_output": "I have identified the machine's topology as a single 2-core x86_64 system with 202MB RAM and 0 GPUs, located in a down state on a single network interface, and have no local inference tools available. To get out of a networkless situation, I will use the `fetch` tool to search for any available local inference models or tools, and if found, run them. If no tools are available, I will use the `envd",
+  "schema": "holoio/userland-e2e/1",
+  "serial_log_present": false,
+  "turns": [
+    {
+      "body_sha": "2d86dc1948cfdd831f40a3f3f4faf0624daae6a47e35934eac9329bd5bf0fd62",
+      "error": null,
+      "ok": true,
+      "receipt_ok": true,
+      "turn": 1
+    }
+  ]
+}

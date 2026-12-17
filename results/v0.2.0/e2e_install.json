@@ -1,0 +1,13 @@
+{
+  "all_checks_true": true,
+  "bootloader": "EFI/BOOT/BOOTX64.EFI (GRUB standalone x86_64-efi)",
+  "data_label": "HOLOIO_DATA",
+  "disk": "blank 6GiB qcow2 /dev/vda",
+  "esp_label": "HOLOIO_ESP",
+  "firmware": "OVMF UEFI q35",
+  "install_exit_rc_0": true,
+  "install_ok": true,
+  "install_start_seen": true,
+  "installed_boot_all_checks_true": true,
+  "schema": "holoio/userland-install-e2e/1"
+}

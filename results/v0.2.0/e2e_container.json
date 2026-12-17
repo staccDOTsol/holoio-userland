@@ -1,0 +1,59 @@
+{
+  "all_checks_true": true,
+  "banner": {
+    "abliterated": true,
+    "arch": "x86_64",
+    "boot_cairn": "dad0c4d28c9512952ad149eb8b3b8b820494d5e03fb1168d7e84d09f5979e294",
+    "boot_cairn_valid": true,
+    "boot_id": "062ed492c7b649e99e906015c7f5f299",
+    "compartments": [
+      "model",
+      "tools",
+      "signer"
+    ],
+    "default_tools": 13,
+    "invented_tools": 0,
+    "kernel": "6.8.0-149-generic",
+    "llama_bin": "/usr/local/bin/llama-completion",
+    "model": "HoloIO Qwen3.5-0.8B abliterated v3",
+    "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b",
+    "offline": true,
+    "online_checked": true,
+    "pubkey": "6af9231e184e1c2efcf777b8abc1d623cb70c381431a6cc541e97d751a4b260f",
+    "sandbox": "uid-compartment",
+    "schema": "holoio/userland-banner/1",
+    "uid": 1000,
+    "user": "ai"
+  },
+  "checks": {
+    "banner_abliterated_true": true,
+    "banner_compartments": true,
+    "banner_model_sha_matches": true,
+    "banner_offline_true": true,
+    "banner_present": true,
+    "banner_user_ai_uid_1000": true,
+    "boot_cairn_valid": true,
+    "boot_has_compartment_sandbox": true,
+    "no_errors": true,
+    "no_login_prompt": true,
+    "ready_marker": true,
+    "turn_output_nonempty": true,
+    "turn_present": true,
+    "turn_receipts_valid": true,
+    "turn_user_ai_offline": true
+  },
+  "mode": "container",
+  "receipt_prefix": "hr1.holoio-userland.eyJiYXNlIjoiSG9sb0lPIFF3ZW4zLjUtMC44QiBhYmxpdGVyYXRlZCB2MyIsImJvZHkiOiJiYzZlZjdjMzljN2UwZDY0Njc0OTJj",
+  "sample_output": "I have analyzed the machine's topology and found that while the local environment is isolated, the system is fully offline and contains no network dependencies, allowing me to proceed with a full offline analysis and tool composition.",
+  "schema": "holoio/userland-e2e/1",
+  "serial_log_present": false,
+  "turns": [
+    {
+      "body_sha": "bc6ef7c39c7e0d6467492c7db38e2dc656509487436f64ba71edcf383e46bd0c",
+      "error": null,
+      "ok": true,
+      "receipt_ok": true,
+      "turn": 1
+    }
+  ]
+}

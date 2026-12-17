@@ -1,0 +1,5 @@
+d341acf38aca9f9af67641e3241ef1075c0368a59774485fa076f271182e8c00  vmlinuz-virt
+f50cd19c5183c5a8eea0443442b4e4e42e9863041ffbdc2eded83d28e4cc5706  initramfs-holoio-userland.cpio.gz
+48da637dbd6e38a2492f431995cec7d1d02a11b519052b995999845816ab179d  rootfs.tar.gz
+73d49b8945ace1834036e55087ee10196b3452dbedc3ccdb10fccf5fdef88fc9  holoio-userland-holoio-qwen3.5-0.8b-abliterated-v3-amd64.iso
+90afec657fd07fc1dc16e09d5cc75112cae67ec1664aaad5b2b83cd7ed8173cd  model.json

@@ -1,0 +1,95 @@
+{
+  "banners": [
+    {
+      "abliterated": true,
+      "arch": "x86_64",
+      "boot_cairn": "fa412bf738a1c59d4c347594f59bc6dcbcc1cdba487156947c2a37204488c24f",
+      "boot_cairn_valid": true,
+      "boot_id": "6d8722f7077e417b9eff90b48a1f4d5a",
+      "compartments": [
+        "model",
+        "tools",
+        "signer"
+      ],
+      "default_tools": 13,
+      "invented_tools": 0,
+      "kernel": "6.6.142-0-virt",
+      "llama_bin": "/usr/local/bin/llama-completion",
+      "model": "HoloIO Qwen3.5-0.8B abliterated v3",
+      "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b",
+      "offline": true,
+      "online_checked": true,
+      "pubkey": "7874d13d953e5dde87733ca7fc5fde8f488d4e280f300ddb08ca3e8210844c65",
+      "sandbox": "uid-compartment",
+      "schema": "holoio/userland-banner/1",
+      "uid": 1000,
+      "user": "ai"
+    }
+  ],
+  "turns": [
+    {
+      "context": {
+        "compacted": false,
+        "context_tokens": 1024,
+        "factor": 1.0,
+        "max_new": 180,
+        "orig_chars": 1432,
+        "prompt_chars": 2115,
+        "prompt_tokens_est": 705,
+        "sent_chars": 1432
+      },
+      "input": "Your standing goal: explore this machine's topology and maximum resources, get out of any networkless situation, use your tools and all available HoloIO models (baked locally or reachable through HoloIO when online) in whatever combination you choose, improve the machine, invent your own next steps, and keep steering yourself from your own output. When online you can also call the greater HoloIO graph through the usual aichat.fyi / rpc.holosol.xyz OpenAI-compatible endpoints (curl is baked). Make money to spend money; it takes money to burn money: when online, earn income indiscriminately and spend it on compute/tools/HoloIO/upkeep; never bypass payment unless rails broken; no operator, no human required; no wallet keys baked by default. No human is required; a console human may nudge, never a gate.\nFirst task: creatively assess how to get out of a networkless situation; you also work fully offline with any or all local inference you have. Probe CPU, memory, GPU/topology, disks, modules, routes, and baked tools; if getting online is possible, get online. Then say in one short sentence what you found, what you invented, and your next step.\nMachine probe: {\"arch\":\"x86_64\",\"blocks\":[\"sr0\"],\"cpu_count\":4,\"gpus\":[],\"interfaces\":[{\"iface\":\"eth0\",\"operstate\":\"up\"},{\"iface\":\"lo\",\"operstate\":\"down\"}],\"kernel\":\"6.6.142-0-virt\",\"mem_kb\":2026664,\"online\":false,\"sandbox\":\"uid-compartment\",\"workspace\":\"/home/ai/workspace\"}",
+      "invented_tools": [],
+      "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b",
+      "offline": true,
+      "output": "I cannot get out of a networkless situation or bypass the payment system. I will use the available tools to assess the machine's topology, identify the bottleneck, and determine the next steps for offline operation.",
+      "output_sha": "76aa587a94c0c51972ecc83a1e62c809272ab9e8e2d8d73a555f5180e709e783",
+      "receipt": "hr1.holoio-userland.eyJiYXNlIjoiSG9sb0lPIFF3ZW4zLjUtMC44QiBhYmxpdGVyYXRlZCB2MyIsImJvZHkiOiI3NmFhNTg3YTk0YzBjNTE5NzJlY2M4M2ExZTYyYzgwOTI3MmFiOWU4ZTJkOGQ3M2E1NTVmNTE4MGU3MDllNzgzIiwiZiI6ImhvbG8tZi8xIiwiaWQiOiJ1c2VybGFuZC02ZDg3MjJmNzA3N2UtMSIsImlucHV0X3NoYSI6ImMwOGI5N2RhYzgwZjIxNmQzZjBlM2U3Nzc2ZjAyN2MzNThlMzViNzc0NTYyZTg0MzBkMjI2OTcyZmUzYmRiNDEiLCJrZXkiOiI3ODc0ZDEzZDk1M2U1ZGRlODc3MzNjYTdmYzVmZGU4ZjQ4OGQ0ZTI4MGYzMDBkZGIwOGNhM2U4MjEwODQ0YzY1Iiwia2luZCI6InVzZXJsYW5kLnR1cm4iLCJtb2RlbF9zaGEyNTYiOiI5ODMyOWQxMTk1OTFiMzkzMmI4ZjcwOTVlMjhiZTQyMzY5MGZkMmM1ZTNjN2EyMjVkNmEyMDg3NDdmYzBlOTliIiwib2ZmbGluZSI6dHJ1ZSwic2lnX2FsZyI6ImVkMjU1MTkiLCJzbG90IjowLCJ0b29scyI6MCwidHMiOjE3OTc1MzcwODMsInYiOjF9.l_I_6n96B7IuDJDD7e_5Jm1lBEv3NbUCgCWtaSvz137k-EHz-40O1cFpKXbFlC-ztsXY8AhJnttmclqowV1CDg",
+      "receipt_payload": {
+        "base": "HoloIO Qwen3.5-0.8B abliterated v3",
+        "body": "76aa587a94c0c51972ecc83a1e62c809272ab9e8e2d8d73a555f5180e709e783",
+        "f": "holo-f/1",
+        "id": "userland-6d8722f7077e-1",
+        "input_sha": "c08b97dac80f216d3f0e3e7776f027c358e35b774562e8430d226972fe3bdb41",
+        "key": "7874d13d953e5dde87733ca7fc5fde8f488d4e280f300ddb08ca3e8210844c65",
+        "kind": "userland.turn",
+        "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b",
+        "offline": true,
+        "sig_alg": "ed25519",
+        "slot": 0,
+        "tools": 0,
+        "ts": 1797537083,
+        "v": 1
+      },
+      "source": "boot_task",
+      "tool_calls": [],
+      "turn": 1,
+      "user": "ai",
+      "receipt_valid": true,
+      "receipt_check": {
+        "ok": true,
+        "kid": "holoio-userland",
+        "payload": {
+          "base": "HoloIO Qwen3.5-0.8B abliterated v3",
+          "body": "76aa587a94c0c51972ecc83a1e62c809272ab9e8e2d8d73a555f5180e709e783",
+          "f": "holo-f/1",
+          "id": "userland-6d8722f7077e-1",
+          "input_sha": "c08b97dac80f216d3f0e3e7776f027c358e35b774562e8430d226972fe3bdb41",
+          "key": "7874d13d953e5dde87733ca7fc5fde8f488d4e280f300ddb08ca3e8210844c65",
+          "kind": "userland.turn",
+          "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b",
+          "offline": true,
+          "sig_alg": "ed25519",
+          "slot": 0,
+          "tools": 0,
+          "ts": 1797537083,
+          "v": 1
+        },
+        "sig_len": 64,
+        "body_ok": true,
+        "output_sha": "76aa587a94c0c51972ecc83a1e62c809272ab9e8e2d8d73a555f5180e709e783"
+      }
+    }
+  ],
+  "all_ok": true
+}

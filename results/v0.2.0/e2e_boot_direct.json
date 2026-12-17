@@ -1,0 +1,59 @@
+{
+  "all_checks_true": true,
+  "banner": {
+    "abliterated": true,
+    "arch": "x86_64",
+    "boot_cairn": "fa412bf738a1c59d4c347594f59bc6dcbcc1cdba487156947c2a37204488c24f",
+    "boot_cairn_valid": true,
+    "boot_id": "6d8722f7077e417b9eff90b48a1f4d5a",
+    "compartments": [
+      "model",
+      "tools",
+      "signer"
+    ],
+    "default_tools": 13,
+    "invented_tools": 0,
+    "kernel": "6.6.142-0-virt",
+    "llama_bin": "/usr/local/bin/llama-completion",
+    "model": "HoloIO Qwen3.5-0.8B abliterated v3",
+    "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b",
+    "offline": true,
+    "online_checked": true,
+    "pubkey": "7874d13d953e5dde87733ca7fc5fde8f488d4e280f300ddb08ca3e8210844c65",
+    "sandbox": "uid-compartment",
+    "schema": "holoio/userland-banner/1",
+    "uid": 1000,
+    "user": "ai"
+  },
+  "checks": {
+    "banner_abliterated_true": true,
+    "banner_compartments": true,
+    "banner_model_sha_matches": true,
+    "banner_offline_true": true,
+    "banner_present": true,
+    "banner_user_ai_uid_1000": true,
+    "boot_cairn_valid": true,
+    "boot_has_compartment_sandbox": true,
+    "no_errors": true,
+    "no_login_prompt": true,
+    "ready_marker": true,
+    "turn_output_nonempty": true,
+    "turn_present": true,
+    "turn_receipts_valid": true,
+    "turn_user_ai_offline": true
+  },
+  "mode": "boot",
+  "receipt_prefix": "hr1.holoio-userland.eyJiYXNlIjoiSG9sb0lPIFF3ZW4zLjUtMC44QiBhYmxpdGVyYXRlZCB2MyIsImJvZHkiOiI3NmFhNTg3YTk0YzBjNTE5NzJlY2M4",
+  "sample_output": "I cannot get out of a networkless situation or bypass the payment system. I will use the available tools to assess the machine's topology, identify the bottleneck, and determine the next steps for offline operation.",
+  "schema": "holoio/userland-e2e/1",
+  "serial_log_present": false,
+  "turns": [
+    {
+      "body_sha": "76aa587a94c0c51972ecc83a1e62c809272ab9e8e2d8d73a555f5180e709e783",
+      "error": null,
+      "ok": true,
+      "receipt_ok": true,
+      "turn": 1
+    }
+  ]
+}
