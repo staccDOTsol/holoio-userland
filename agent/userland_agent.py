@@ -485,15 +485,44 @@ class UserlandAgent:
         except Exception:
             pass
         last_output = ""
+        human_boot = ""
+        stdin_open = True
+        if not ONESHOT:
+            try:
+                window = float(os.environ.get("HOLOIO_HUMAN_WINDOW_S", "5"))
+            except Exception:
+                window = 5.0
+            print(f"HOLOIO_USERLAND_HUMAN_WINDOW seconds={window:g} press Enter or type to steer; otherwise autonomous", flush=True)
+            if window > 0:
+                try:
+                    r, _, _ = select.select([sys.stdin], [], [], window)
+                    if r:
+                        line = sys.stdin.readline()
+                        if line:
+                            text = line.strip()
+                            if text == "":
+                                print("HOLOIO_USERLAND_HUMAN_ENTER selected; type goal/nudge then Enter", flush=True)
+                                line2 = sys.stdin.readline()
+                                text = line2.strip() if line2 else ""
+                            if text:
+                                human_boot = text
+                                emit("HOLOIO_USERLAND_HUMAN_STEER", {"text": text[:400]})
+                        else:
+                            stdin_open = False
+                except Exception:
+                    pass
+            print("HOLOIO_USERLAND_HUMAN_WINDOW_CLOSED proceeding", flush=True)
         if boot_task:
             probe = {"arch": self.hw.get("arch"), "cpu_count": self.hw.get("cpu_count"), "gpus": self.hw.get("gpus"), "kernel": self.hw.get("kernel"), "interfaces": self.hw.get("net"), "online": self.hw.get("online"), "blocks": self.hw.get("blocks"), "mem_kb": self.hw.get("mem_kb"), "sandbox": "bwrap" if SANDBOX_OK else ("uid-compartment" if tool_relay_available() else "direct"), "workspace": str(WORKSPACE)}
-            rec = self.do_turn(boot_task + "\nMachine probe: " + json.dumps(probe, sort_keys=True, separators=(",", ":")), source="boot_task")
+            prompt = boot_task + "\nMachine probe: " + json.dumps(probe, sort_keys=True, separators=(",", ":"))
+            if human_boot:
+                prompt += "\nHuman at console steers: " + human_boot
+            rec = self.do_turn(prompt, source="boot_task")
             last_output = str(rec.get("output", ""))
         print("HOLOIO_USERLAND_READY console=steer|nudge optional never a gate; autonomous goal loop on", flush=True)
         if ONESHOT:
             print("HOLOIO_USERLAND_EXIT oneshot=1", flush=True)
             return 0
-        stdin_open = True
         while True:
             prompt = None
             source = "self_loop"
