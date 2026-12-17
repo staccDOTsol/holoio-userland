@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """HoloIO Userland disk installer.
 
-Wipes one explicit target disk (GPT): 512MiB EFI System Partition + ext4
+Wipes one explicit target disk (GPT): 1.5GiB EFI System Partition + ext4
 HOLOIO_DATA partition. Copies kernel + initramfs from the live ISO/USB source
 to the ESP, installs a GRUB x86_64-efi bootloader, and prepares persistent
 state/workspace on HOLOIO_DATA. Run only from the live HoloIO Userland image.
@@ -99,14 +99,14 @@ def main() -> int:
     src_mp, kernel, initramfs = find_source_iso()
     result["source"] = {"kernel": sha256_file(kernel), "initramfs": sha256_file(initramfs)}
     result["steps"] = []
-    # Wipe and partition GPT: ESP 512MiB + HOLOIO_DATA rest.
+    # Wipe and partition GPT: ESP 1.5GiB + HOLOIO_DATA rest.
     run(["umount", esp], check=False)
     run(["umount", rootp], check=False)
     run(["wipefs", "-a", "-f", disk], check=False)
     run(["parted", "-s", disk, "mklabel", "gpt"])
-    run(["parted", "-s", disk, "mkpart", "ESP", "fat32", "1MiB", "513MiB"])
+    run(["parted", "-s", disk, "mkpart", "ESP", "fat32", "1MiB", "1537MiB"])
     run(["parted", "-s", disk, "set", "1", "esp", "on"])
-    run(["parted", "-s", disk, "mkpart", "HOLOIO", "ext4", "513MiB", "100%"])
+    run(["parted", "-s", disk, "mkpart", "HOLOIO", "ext4", "1537MiB", "100%"])
     for cmd in (["blockdev", "--rereadpt", disk], ["partprobe", disk], ["partx", "-a", disk]):
         run(cmd, check=False)
     for _ in range(20):

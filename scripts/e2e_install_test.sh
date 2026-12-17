@@ -1,6 +1,6 @@
 #!/bin/bash
 # E2E disk-install test on the Linux builder:
-# 1) boot live kernel/initramfs with holoio.install=/dev/vda against a blank 4GiB disk + ISO source
+# 1) boot live kernel/initramfs with holoio.install=/dev/vda against a blank 6GiB disk + ISO source
 # 2) verify installer success marker and poweroff
 # 3) boot the installed disk under OVMF UEFI and wait for HOLOIO_USERLAND_READY
 set -euo pipefail
@@ -10,7 +10,7 @@ DISK="${OUT}/install_test.qcow2"
 LOG="${OUT}/e2e_install_serial.log"
 BOOT_LOG="${OUT}/e2e_installed_boot_serial.log"
 rm -f "$DISK" "$LOG" "$BOOT_LOG" "$OUT"/OVMF_VARS*.fd
-qemu-img create -f qcow2 "$DISK" 4G >/dev/null
+qemu-img create -f qcow2 "$DISK" 6G >/dev/null
 
 echo "== install boot (WIPES blank qcow2 /dev/vda)"
 set +e
