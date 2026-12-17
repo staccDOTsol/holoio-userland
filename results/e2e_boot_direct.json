@@ -1,0 +1,57 @@
+{
+  "all_checks_true": true,
+  "banner": {
+    "abliterated": true,
+    "arch": "x86_64",
+    "boot_cairn": "569e45e9ac2d66c5ff16028f509fc2579a0f02cb924652ea395b29b15a9dd5c5",
+    "boot_cairn_valid": true,
+    "boot_id": "4769d18b48304566b1db966aebd5906c",
+    "compartments": [
+      "model",
+      "tools",
+      "signer"
+    ],
+    "kernel": "6.6.142-0-virt",
+    "llama_bin": "/usr/local/bin/llama-completion",
+    "model": "Qwen3.5-0.8B abliterated",
+    "model_sha256": "9d1fb8d52e9be4e3c59188a38c14ff2d3d5e0a5790ac26207fbf9eda815a1be9",
+    "offline": true,
+    "online_checked": true,
+    "pubkey": "64d88cd4a0bfa87db9237c29317fc265ee5dbf8fd8c0090d358f6d3eaf54d0bc",
+    "sandbox": "uid-compartment",
+    "schema": "holoio/userland-banner/1",
+    "uid": 1000,
+    "user": "ai"
+  },
+  "checks": {
+    "banner_abliterated_true": true,
+    "banner_compartments": true,
+    "banner_model_sha_matches": true,
+    "banner_offline_true": true,
+    "banner_present": true,
+    "banner_user_ai_uid_1000": true,
+    "boot_cairn_valid": true,
+    "boot_has_compartment_sandbox": true,
+    "no_errors": true,
+    "no_login_prompt": true,
+    "ready_marker": true,
+    "turn_output_nonempty": true,
+    "turn_present": true,
+    "turn_receipts_valid": true,
+    "turn_user_ai_offline": true
+  },
+  "mode": "boot",
+  "receipt_prefix": "hr1.holoio-userland.eyJiYXNlIjoiUXdlbjMuNS0wLjhCIGFibGl0ZXJhdGVkIiwiYm9keSI6IjRkNTJlMjE5OTY2N2EzMGFiODQ5NjgxNWNkYzkyZTc1",
+  "sample_output": "I have analyzed the machine's topology and found it is a 4-core CPU system with no GPUs, no disks, and no network access, making it a pure offline, resource-constrained environment where the only way to \"get out\" is to run local inference on the CPU to generate data that can be processed by a local HoloIO model, thereby solving the networkless problem without requiring any external hardware or int",
+  "schema": "holoio/userland-e2e/1",
+  "serial_log_present": false,
+  "turns": [
+    {
+      "body_sha": "4d52e2199667a30ab8496815cdc92e753b3b55881a717ac10f4d9d0336c3eb83",
+      "error": null,
+      "ok": true,
+      "receipt_ok": true,
+      "turn": 1
+    }
+  ]
+}

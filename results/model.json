@@ -1,0 +1,14 @@
+{
+  "schema": "holoio/userland-model/1",
+  "base": "Qwen3.5-0.8B abliterated",
+  "base_id": "qwen3.5-0.8b-abliterated",
+  "abliterated": true,
+  "format": "gguf",
+  "quant": "Q4_K_M",
+  "sha256": "9d1fb8d52e9be4e3c59188a38c14ff2d3d5e0a5790ac26207fbf9eda815a1be9",
+  "size_bytes": 527503776,
+  "source_repo": "mradermacher/Qwen3.5-0.8B-abliterated-GGUF",
+  "source_revision": "c6e6487a2beee3a7aac559528a20fa88dbc8aa2e",
+  "license": "apache-2.0",
+  "model_path": "/models/model.gguf"
+}

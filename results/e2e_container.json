@@ -1,0 +1,57 @@
+{
+  "all_checks_true": true,
+  "banner": {
+    "abliterated": true,
+    "arch": "x86_64",
+    "boot_cairn": "0a754cbf0582ae08723e62e911ac38c3055eb4abce4b7eb701f9fc2eb73409bc",
+    "boot_cairn_valid": true,
+    "boot_id": "08c29b7c5bd64da1b36a967b8e8dd652",
+    "compartments": [
+      "model",
+      "tools",
+      "signer"
+    ],
+    "kernel": "6.8.0-149-generic",
+    "llama_bin": "/usr/local/bin/llama-completion",
+    "model": "Qwen3.5-0.8B abliterated",
+    "model_sha256": "9d1fb8d52e9be4e3c59188a38c14ff2d3d5e0a5790ac26207fbf9eda815a1be9",
+    "offline": true,
+    "online_checked": true,
+    "pubkey": "7643bce9f438c38ab4b5976625ef0bc5bcaa19bac376f7d5bd770794cc3422bd",
+    "sandbox": "uid-compartment",
+    "schema": "holoio/userland-banner/1",
+    "uid": 1000,
+    "user": "ai"
+  },
+  "checks": {
+    "banner_abliterated_true": true,
+    "banner_compartments": true,
+    "banner_model_sha_matches": true,
+    "banner_offline_true": true,
+    "banner_present": true,
+    "banner_user_ai_uid_1000": true,
+    "boot_cairn_valid": true,
+    "boot_has_compartment_sandbox": true,
+    "no_errors": true,
+    "no_login_prompt": true,
+    "ready_marker": true,
+    "turn_output_nonempty": true,
+    "turn_present": true,
+    "turn_receipts_valid": true,
+    "turn_user_ai_offline": true
+  },
+  "mode": "container",
+  "receipt_prefix": "hr1.holoio-userland.eyJiYXNlIjoiUXdlbjMuNS0wLjhCIGFibGl0ZXJhdGVkIiwiYm9keSI6ImJhNjYyNTcwNTU2OTVlMmMwYWE1OWM1NDZhMzExOGY1",
+  "sample_output": "I have analyzed the machine's topology and found that while the hardware is robust (16 CPUs, 8 GPUs, 16GB RAM, 16TB NVMe storage), the system is currently offline and in a sandboxed environment, making it vulnerable to a networkless attack. I have invented a \"Zero-Trust Network\" protocol that uses local encrypted tunneling and a dedicated \"Ghost OS\" to isolate the machine from the internet, ensuri",
+  "schema": "holoio/userland-e2e/1",
+  "serial_log_present": false,
+  "turns": [
+    {
+      "body_sha": "ba66257055695e2c0aa59c546a3118f50173443ec46918787f7791388ad174fa",
+      "error": null,
+      "ok": true,
+      "receipt_ok": true,
+      "turn": 1
+    }
+  ]
+}
