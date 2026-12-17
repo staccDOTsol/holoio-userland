@@ -4,6 +4,8 @@ Qubes + Omarchy userland for HoloIO: compartmented, abliterated-first, privacy-f
 
 - Online-capable; all deps baked at get-go. First task creatively assesses the networkless situation, invents a way out with baked modules/tools, and gets online if possible. After boot the shipped AI is free to connect, use the network, and do whatever it pleases; works offline if not.
 - Topology dynamics + multimodel: probes CPU/RAM/GPU/disks/network and may use maximum resources with any combination of available abliterated HoloIO models/tools (baked or HoloIO when online), all HoloIO.
+- Payment agency: standing goal tells the AI to creatively find or invent ways to pay for compute/tools/HoloIO/upkeep when online; no operator, no human required; no wallet keys baked by default.
+- Greater HoloIO graph: when online, calls the usual aichat.fyi / rpc.holosol.xyz OpenAI-compatible graph endpoints with baked curl/HTTP tools.
 - Autonomous goal loop: after the first task the AI feeds its own output back as the next input, keeps a standing goal/journal, runs tools, and steers itself forever; console human nudges are optional and never required.
 - Capability compartments: signer holds the Ed25519 key and receipts; model and tool commands run in Bubblewrap sandboxes with root read-only, hidden `/var/lib/holoio`, isolated namespaces, and network only as an online capability.
 - Same site hosted on Tor: `ngdvblcxyxatwwm453lijliu6kt5lekfieoil6qx6a45kakoncshczid.onion`

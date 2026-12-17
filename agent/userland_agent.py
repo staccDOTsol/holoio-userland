@@ -262,12 +262,9 @@ def hardware_probe() -> dict:
 
 
 def build_prompt(user_text: str, prior: list[str] | None = None) -> str:
+    # Qwen3.5 chat template: closed empty think block disables analysis; output is the answer only.
     parts = [f"<|im_start|>system\n{SYSTEM_PROMPT}<|im_end|>\n"]
-    if prior:
-        for item in prior[-2:]:
-            parts.append(f"<|im_start|>user\n{item}<|im_end|>\n")
-            parts.append("<|im_start|>assistant\n")
-    parts.append(f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n")
+    parts.append(f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
     return "".join(parts)
 
 
