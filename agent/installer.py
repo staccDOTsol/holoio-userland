@@ -129,9 +129,9 @@ def main() -> int:
         (esp_mp / "EFI" / "BOOT").mkdir(parents=True, exist_ok=True)
         shutil.copy2(kernel, esp_mp / "boot" / "vmlinuz-virt")
         shutil.copy2(initramfs, esp_mp / "boot" / "initramfs.cpio.gz")
-        grub_cfg = """set timeout=0
+        grub_cfg = """set timeout=1
 set default=0
-set timeout_style=hidden
+set timeout_style=menu
 menuentry "HoloIO Userland" {
   linux /boot/vmlinuz-virt console=tty0 console=ttyS0 quiet
   initrd /boot/initramfs.cpio.gz
@@ -142,7 +142,7 @@ menuentry "HoloIO Userland" {
         run([
             "grub-mkstandalone", "-O", "x86_64-efi",
             "-o", str(esp_mp / "EFI" / "BOOT" / "BOOTX64.EFI"),
-            "--modules=part_gpt part_msdos fat search search_fs_file search_label normal linux configfile echo",
+            "--modules=part_gpt part_msdos fat search search_fs_file search_label normal linux initrd configfile echo",
             f"boot/grub/grub.cfg={esp_mp / 'boot' / 'grub' / 'grub.cfg'}",
         ])
         # Also copy a fallback grub.cfg at ESP root and kernel/initrd hashes.
