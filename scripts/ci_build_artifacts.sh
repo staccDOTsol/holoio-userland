@@ -1,0 +1,57 @@
+#!/bin/bash
+# GitHub Actions / Linux Docker artifact builder: one pinned abliterated base, host arch.
+# Produces Docker image e2e log, rootfs export, kernel, initramfs, rootfs tar, GRUB ISO, SHA256SUMS.
+set -euo pipefail
+BASE_JSON="${BASE_JSON:-bases/qwen3.5-0.8b-abliterated.json}"
+OUT="${OUT:-dist}"
+eval "$(python3 - "$BASE_JSON" <<'PY'
+import json, shlex, sys
+d = json.load(open(sys.argv[1]))
+assert d.get("abliterated") is True, "abliterated-only gate: base manifest must declare abliterated=true"
+for k in ("base_id","base_name","model_url","model_sha256","model_size","quant","source_repo","source_revision","license"):
+    print(f"{k.upper()}={shlex.quote(str(d[k]))}")
+PY
+)"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64) ISO_ARCH=amd64; CONSOLE=ttyS0 ;;
+  aarch64|arm64) ISO_ARCH=arm64; CONSOLE=ttyAMA0 ;;
+  *) echo "unsupported runner arch $ARCH"; exit 1 ;;
+esac
+TAG="holoio-sole:${BASE_ID}"
+ARGS=(--build-arg "BASE_ID=${BASE_ID}" --build-arg "BASE_NAME=${BASE_NAME}" --build-arg "MODEL_URL=${MODEL_URL}" --build-arg "MODEL_SHA256=${MODEL_SHA256}" --build-arg "MODEL_SIZE=${MODEL_SIZE}" --build-arg "QUANT=${QUANT}" --build-arg "SOURCE_REPO=${SOURCE_REPO}" --build-arg "SOURCE_REVISION=${SOURCE_REVISION}" --build-arg "LICENSE=${LICENSE}" --build-arg "ABLITERATED=true")
+mkdir -p "$OUT"
+echo "== docker build $TAG ($ISO_ARCH)"
+DOCKER_BUILDKIT=1 docker build -t "$TAG" "${ARGS[@]}" . > "$OUT/docker_build.log" 2>&1 || { tail -60 "$OUT/docker_build.log"; exit 1; }
+docker tag "$TAG" holoio-sole:latest
+echo "== offline container e2e (--network none)"
+docker run --rm --network none -e HOLOIO_ONESHOT=1 "$TAG" > "$OUT/e2e_container_serial.log" 2>&1 || { tail -40 "$OUT/e2e_container_serial.log"; exit 1; }
+python3 scripts/verify_receipt.py --log "$OUT/e2e_container_serial.log" > "$OUT/receipt_verify.json"
+python3 scripts/e2e_summary.py --log "$OUT/e2e_container_serial.log" --mode container --model-sha "$MODEL_SHA256" --out "$OUT/e2e_container.json"
+echo "== export rootfs + kernel"
+rm -rf "$OUT/rootfs" "$OUT/iso_root"
+mkdir -p "$OUT/rootfs"
+DOCKER_BUILDKIT=1 docker build --target export --output "type=local,dest=$OUT/rootfs" "${ARGS[@]}" . > "$OUT/docker_export.log" 2>&1 || { tail -60 "$OUT/docker_export.log"; exit 1; }
+docker run --rm alpine:3.20 sh -c 'apk add --no-cache linux-virt >/dev/null 2>&1; cat /boot/vmlinuz-virt' > "$OUT/vmlinuz-virt"
+echo "== initramfs + rootfs tar"
+(cd "$OUT/rootfs" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -1 -c > "../initramfs-holoio-sole.cpio.gz")
+tar -C "$OUT/rootfs" -czf "$OUT/rootfs.tar.gz" .
+echo "== GRUB ISO"
+mkdir -p "$OUT/iso_root/boot/grub"
+cp "$OUT/vmlinuz-virt" "$OUT/iso_root/boot/vmlinuz-virt"
+cp "$OUT/initramfs-holoio-sole.cpio.gz" "$OUT/iso_root/boot/initramfs.cpio.gz"
+cat > "$OUT/iso_root/boot/grub/grub.cfg" <<EOF
+set timeout=0
+set default=0
+set timeout_style=hidden
+menuentry "HoloIO Sole" {
+  linux /boot/vmlinuz-virt console=${CONSOLE} console=tty0 quiet
+  initrd /boot/initramfs.cpio.gz
+}
+EOF
+ISO="$OUT/holoio-sole-${BASE_ID}-${ISO_ARCH}.iso"
+grub-mkrescue -o "$ISO" "$OUT/iso_root" > "$OUT/grub_mkrescue.log" 2>&1 || { tail -40 "$OUT/grub_mkrescue.log"; exit 1; }
+cp "$OUT/rootfs/etc/holoio/model.json" "$OUT/model.json"
+(cd "$OUT" && sha256sum vmlinuz-virt initramfs-holoio-sole.cpio.gz rootfs.tar.gz "$(basename "$ISO")" model.json > SHA256SUMS)
+cat "$OUT/SHA256SUMS"
+echo "CI_BUILD_DONE $ISO"

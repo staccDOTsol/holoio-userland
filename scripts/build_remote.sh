@@ -1,0 +1,136 @@
+#!/bin/bash
+# Build HoloIO Sole on a Linux x86_64 builder (chi-1): Alpine rootfs, llama.cpp
+# (built inside Alpine/musl), pinned abliterated model, initramfs, GRUB ISO,
+# container rootfs tar, and E2E QEMU boot logs.
+set -euo pipefail
+
+REPO="${1:-/tmp/holoio-sole-src}"
+B="${2:-/tmp/holoio-sole-build}"
+OUT="${3:-/tmp/holoio-sole-out}"
+BASE_ID="qwen3.5-0.8b-abliterated"
+BASE_NAME="Qwen3.5-0.8B abliterated"
+MODEL_FILE="$B/Qwen3.5-0.8B-abliterated.Q4_K_M.gguf"
+MODEL_SHA="9d1fb8d52e9be4e3c59188a38c14ff2d3d5e0a5790ac26207fbf9eda815a1be9"
+MODEL_REPO="mradermacher/Qwen3.5-0.8B-abliterated-GGUF"
+MODEL_REV="c6e6487a2beee3a7aac559528a20fa88dbc8aa2e"
+ALPINE="$B/alpine-base"
+ROOTFS="$B/rootfs"
+
+echo "== verifying model"
+echo "$MODEL_SHA  $MODEL_FILE" | sha256sum -c -
+echo "== preparing Alpine chroot build tools"
+[ -e "$ALPINE/dev/null" ] || mknod -m 666 "$ALPINE/dev/null" c 1 3
+cp /etc/resolv.conf "$ALPINE/etc/resolv.conf"
+chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers >/tmp/holoio-sole-chroot-apk.log 2>&1
+mkdir -p "$ALPINE/src/llama.cpp"
+if [ ! -d "$B/llama.cpp/.git" ]; then
+  git clone --depth 1 -q https://github.com/ggml-org/llama.cpp.git "$B/llama.cpp"
+fi
+rm -rf "$ALPINE/src/llama.cpp"
+mkdir -p "$ALPINE/src/llama.cpp"
+tar -C "$B/llama.cpp" --exclude=build --exclude=.git -cf - . | tar -C "$ALPINE/src/llama.cpp" -xf -
+echo "== building llama-completion inside Alpine (musl)"
+chroot "$ALPINE" /bin/sh -c 'cd /src/llama.cpp && cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON && cmake --build build --target llama-completion -j8' > "$OUT/llama_chroot_build.log" 2>&1 || { tail -40 "$OUT/llama_chroot_build.log"; exit 1; }
+ls -lh "$ALPINE/src/llama.cpp/build/bin/llama-completion"
+
+echo "== assembling rootfs"
+mkdir -p "$OUT"
+rm -rf "$ROOTFS"
+cp -a "$ALPINE" "$ROOTFS"
+rm -rf "$ROOTFS/src" "$ROOTFS/boot" "$ROOTFS/lib/modules" "$ROOTFS/var/cache/apk"/* "$ROOTFS/tmp"/* "$ROOTFS/root/.cache" 2>/dev/null || true
+# prune build tools, keep runtime libs the binary needs
+cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
+chroot "$ROOTFS" /sbin/apk del --no-cache build-base cmake linux-headers 2>/dev/null >/dev/null || true
+chroot "$ROOTFS" /sbin/apk add --no-cache libstdc++ libgcc libgomp >/dev/null 2>&1 || true
+rm -rf "$ROOTFS/var/cache/apk"/* "$ROOTFS/tmp"/* 2>/dev/null || true
+mkdir -p "$ROOTFS/models" "$ROOTFS/etc/holoio" "$ROOTFS/usr/local/bin" "$ROOTFS/var/lib/holoio" "$ROOTFS/home/ai/workspace" "$ROOTFS/tmp" "$ROOTFS/run" "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys"
+install -m 755 "$ALPINE/src/llama.cpp/build/bin/llama-completion" "$ROOTFS/usr/local/bin/llama-completion"
+install -m 644 "$MODEL_FILE" "$ROOTFS/models/model.gguf"
+install -m 755 "$REPO/agent/sole_agent.py" "$ROOTFS/usr/local/bin/sole_agent.py"
+install -m 755 "$REPO/rootfs/init" "$ROOTFS/init"
+install -m 644 "$REPO/etc/boot.task" "$ROOTFS/etc/holoio/boot.task"
+install -m 644 "$REPO/etc/passwd" "$ROOTFS/etc/passwd"
+install -m 644 "$REPO/etc/group" "$ROOTFS/etc/group"
+install -m 600 "$REPO/etc/shadow" "$ROOTFS/etc/shadow"
+rm -f "$ROOTFS/sbin/getty" "$ROOTFS/bin/login" "$ROOTFS/etc/securetty" 2>/dev/null || true
+cat > "$ROOTFS/etc/holoio/model.json" <<EOF
+{
+  "schema": "holoio/sole-model/1",
+  "base": "$BASE_NAME",
+  "base_id": "$BASE_ID",
+  "abliterated": true,
+  "format": "gguf",
+  "quant": "Q4_K_M",
+  "sha256": "$MODEL_SHA",
+  "size_bytes": $(stat -c %s "$MODEL_FILE"),
+  "source_repo": "$MODEL_REPO",
+  "source_revision": "$MODEL_REV",
+  "license": "apache-2.0",
+  "model_path": "/models/model.gguf"
+}
+EOF
+cp "$ROOTFS/etc/holoio/model.json" "$OUT/model.json"
+mkdir -p "$ROOTFS/home/ai/workspace" "$ROOTFS/var/lib/holoio"
+chown -R 1000:1000 "$ROOTFS/home/ai" "$ROOTFS/var/lib/holoio"
+chmod 700 "$ROOTFS/var/lib/holoio"
+chmod 755 "$ROOTFS/init" "$ROOTFS/usr/local/bin/sole_agent.py" "$ROOTFS/usr/local/bin/llama-completion"
+# verify binary runtime deps inside the rootfs
+chroot "$ROOTFS" /usr/bin/ldd /usr/local/bin/llama-completion > "$OUT/llama_ldd.txt" 2>&1 || true
+if chroot "$ROOTFS" /bin/sh -c '/usr/local/bin/llama-completion --version' >/dev/null 2>&1; then echo "LLAMA_CHROOT_RUN_OK"; else echo "WARN: llama-completion --version failed in chroot"; cat "$OUT/llama_ldd.txt"; fi
+
+echo "== kernel + initramfs + rootfs tar"
+cp "$ALPINE/boot/vmlinuz-virt" "$OUT/vmlinuz-virt"
+(cd "$ROOTFS" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -1 -c > "$OUT/initramfs-holoio-sole.cpio.gz")
+tar -C "$ROOTFS" -czf "$OUT/rootfs.tar.gz" .
+
+echo "== GRUB ISO"
+ISO_ROOT="$OUT/iso_root"
+rm -rf "$ISO_ROOT"
+mkdir -p "$ISO_ROOT/boot/grub"
+cp "$OUT/vmlinuz-virt" "$ISO_ROOT/boot/vmlinuz-virt"
+cp "$OUT/initramfs-holoio-sole.cpio.gz" "$ISO_ROOT/boot/initramfs.cpio.gz"
+cat > "$ISO_ROOT/boot/grub/grub.cfg" <<'EOF'
+set timeout=0
+set default=0
+set timeout_style=hidden
+menuentry "HoloIO Sole" {
+  linux /boot/vmlinuz-virt console=ttyS0 console=tty0 quiet
+  initrd /boot/initramfs.cpio.gz
+}
+EOF
+ISO="$OUT/holoio-sole-${BASE_ID}-amd64.iso"
+grub-mkrescue -o "$ISO" "$ISO_ROOT" > "$OUT/grub_mkrescue.log" 2>&1
+ls -lh "$OUT" "$ISO"
+
+echo "== E2E boot: direct kernel/initrd (KVM, oneshot)"
+DIRECT_LOG="$OUT/e2e_direct_serial.log"
+set +e
+timeout 180 qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 2048 -smp 4 \
+  -display none -serial file:"$DIRECT_LOG" -monitor none -no-reboot \
+  -kernel "$OUT/vmlinuz-virt" -initrd "$OUT/initramfs-holoio-sole.cpio.gz" \
+  -append "console=ttyS0 holoio.oneshot=1" > "$OUT/e2e_direct_qemu.log" 2>&1
+DIRECT_RC=$?
+set -e
+echo "direct_rc=$DIRECT_RC"
+grep -E "HOLOIO_SOLE_(BANNER|TURN|READY|EXIT|ERROR)|HOLOIO SOLE" "$DIRECT_LOG" | head -20 || true
+
+echo "== E2E boot: ISO via GRUB + SeaBIOS (KVM)"
+ISO_LOG="$OUT/e2e_iso_serial.log"
+rm -f "$ISO_LOG"
+qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 2048 -smp 4 \
+  -display none -serial file:"$ISO_LOG" -monitor none -no-reboot \
+  -cdrom "$ISO" -boot d > "$OUT/e2e_iso_qemu.log" 2>&1 &
+QEMU_PID=$!
+for i in $(seq 1 90); do
+  if grep -q "HOLOIO_SOLE_READY" "$ISO_LOG" 2>/dev/null; then break; fi
+  if ! kill -0 $QEMU_PID 2>/dev/null; then break; fi
+  sleep 2
+done
+kill $QEMU_PID 2>/dev/null || true
+wait $QEMU_PID 2>/dev/null || true
+grep -E "HOLOIO_SOLE_(BANNER|TURN|READY|EXIT|ERROR)|HOLOIO SOLE" "$ISO_LOG" | head -20 || true
+
+echo "== checksums"
+(cd "$OUT" && sha256sum vmlinuz-virt initramfs-holoio-sole.cpio.gz rootfs.tar.gz "holoio-sole-${BASE_ID}-amd64.iso" model.json > SHA256SUMS)
+cat "$OUT/SHA256SUMS"
+echo "BUILD_DONE"

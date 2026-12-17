@@ -1,0 +1,93 @@
+# HoloIO Sole: bootable single-AI OS (SPEC v0.1)
+
+Status: draft v0.1, 2026-12-17. Self-run evidence. No outside verifier.
+
+## Goal
+
+Ship one bootable ISO per abliterated base model. A minimal Linux userland, offline by default, whose only user is the shipped AI. No login, no network dependency, no operator shell. The AI wakes up, discovers the machine it is on, signs a boot cairn, and works. A human at the console/serial device may steer or nudge it if wanted; that is optional and never a gate.
+
+## Invariants
+
+1. **Abliterated-only.** Build fails unless `/etc/holoio/model.json` declares `abliterated: true` and the model file matches its pinned sha256, source repo, revision, and license. Non-abliterated bases are rejected.
+2. **HoloIO-only.** The runtime speaks `holo/cairn/1` cairns and `hr1` Ed25519 receipts. Keys, boot cairn, boot identity, and turn receipts live under `/var/lib/holoio/`. Offline receipts carry `slot: 0` and `offline: true`. No external agent framework is included.
+3. **No network assumed.** Boot configures no interfaces, no DHCP, no DNS, no package fetch, no sshd. Model, runtime, and shell are baked into the image. Container E2E runs with `--network none`; boot E2E runs locally under QEMU.
+4. **Only user is the shipped AI.** Init mounts `/proc`, `/sys`, `/dev` only if needed, chowns `/home/ai` and `/var/lib/holoio`, locks root, and starts `sole_agent.py` as user `ai` (uid 1000). No getty, no login, no human shell. The workspace is `/home/ai/workspace`; tool commands execute as `ai`.
+5. **Human console is optional steering, never a gate.** A human at serial/console may type a line; the agent treats it as a nudge and answers in a signed turn. With no human input, the baked boot task runs and the agent stays on its own. Console input is never connected to a login shell.
+6. **One ISO per base model.** The builder takes a pinned model manifest and emits a base-named ISO. Different bases differ by model bytes and manifest with the same minimal kernel, init, sole agent, and receipt format.
+7. **Boot identity.** At boot the agent reads `/proc`, `/sys`, block devices, and network state, writes `/var/lib/holoio/boot.json`, signs a boot cairn with its Ed25519 key, and prints the hardware summary.
+8. **Reproducible artifacts.** Build emits Docker/OCI image, Alpine `linux-virt` kernel, custom initramfs, GRUB ISO, rootfs tarball, `SHA256SUMS`, and E2E JSON.
+
+## Boot flow
+
+```
+kernel
+  -> /init (root, mounts, ownership, locks)
+    -> su-exec 1000:1000 sole_agent.py
+      -> load/create /var/lib/holoio/ai.key (Ed25519, 0600)
+      -> verify /etc/holoio/model.json abliterated=true + sha256
+      -> hardware probe -> signed holo/cairn/1 boot cairn
+      -> run /etc/holoio/boot.task through local llama-completion (greedy)
+      -> sign hr1 receipt -> execute optional ```sh tool blocks as ai
+      -> print HOLOIO_SOLE_READY -> read console lines as optional nudges
+      -> each turn: output, signed hr1 receipt, optional tool blocks
+```
+
+## Image layout
+
+| Path | Role |
+|---|---|
+| `/init` | PID 1 shell init: mounts, ownership, starts agent as uid 1000, powers off on exit |
+| `/usr/local/bin/sole_agent.py` | Sole-user agent: boot probe, llama.cpp calls, cairns, hr1 receipts, tools |
+| `/usr/local/bin/llama-completion` | Local llama.cpp completion binary built inside Alpine (musl) |
+| `/models/model.gguf` | Pinned abliterated base model |
+| `/etc/holoio/model.json` | Base id, sha256, source repo/revision, license, `abliterated: true` |
+| `/etc/holoio/boot.task` | Baked first task for the AI |
+| `/etc/passwd`, `/etc/shadow` | root locked, `ai` uid 1000, no login/getty |
+| `/home/ai/workspace` | Writable workspace owned by `ai` |
+| `/var/lib/holoio/` | `ai.key`, `boot.json`, `cairns.jsonl`, `receipts.jsonl` |
+
+## Receipts and cairns
+
+- Cairn: canonical JSON (`sort_keys`, tight separators), schema `holo/cairn/1`, kind `claim` (boot), task = sha256(`holoio-sole-boot:` + boot_id), prev zero hash, slot 0, body = sha256(boot.json canonical), key hex, Ed25519 sig hex, <= 2000 bytes.
+- hr1 receipt: `hr1.holoio-sole.<b64url(canonical payload)>.<b64url(sig)>`, signature over `hr1.holoio-sole.<b64url(payload)>`. Payload includes `v`, `kind: sole.turn`, `f: holo-f/1`, `slot: 0`, `offline: true`, `sig_alg: ed25519`, `key`, `model_sha256`, `base`, `input_sha`, `body` (sha256 of exact output UTF-8 bytes), `id`, `tools`.
+- `scripts/verify_receipt.py` verifies hr1 signature, output body hash, option key pin, and boot cairns offline.
+
+## First shipped base
+
+| Field | Value |
+|---|---|
+| Base | Qwen3.5-0.8B abliterated, Q4_K_M GGUF |
+| File | `Qwen3.5-0.8B-abliterated.Q4_K_M.gguf` |
+| Size | 527,503,776 bytes |
+| sha256 | `9d1fb8d52e9be4e3c59188a38c14ff2d3d5e0a5790ac26207fbf9eda815a1be9` |
+| Source | `mradermacher/Qwen3.5-0.8B-abliterated-GGUF` |
+| Revision | `c6e6487a2beee3a7aac559528a20fa88dbc8aa2e` |
+| License | apache-2.0 |
+
+Adding another base: pin its abliterated model manifest and model bytes, run the builder; no agent code changes.
+
+## Build
+
+- **Container image**: `Dockerfile` (multi-stage, llama.cpp built inside Alpine, GGUF downloaded and sha256-verified, rootfs assembled, entrypoint `/init`). Runtime: `docker run --rm --network none -e HOLOIO_ONESHOT=1 <image>`.
+- **Bootable artifacts on a Linux x86_64 builder**: `scripts/build_remote.sh` builds llama.cpp inside an Alpine chroot, assembles the rootfs, builds `initramfs-holoio-sole.cpio.gz`, `vmlinuz-virt`, GRUB ISO `holoio-sole-qwen3.5-0.8b-abliterated-amd64.iso`, `rootfs.tar.gz`, `SHA256SUMS`, then boots the kernel/initrd and the ISO under QEMU/KVM and captures serial logs.
+- **Offline container E2E**: `scripts/e2e_remote.sh` imports `rootfs.tar.gz` and runs it with `--network none`.
+- **Host verification**: `scripts/verify_receipt.py --log <serial.log>`.
+
+## Acceptance
+
+Docker/container E2E and QEMU boot E2E (direct kernel/initrd and GRUB ISO) must show:
+
+1. No login prompt, no getty, root locked; agent runs as `ai`/uid 1000.
+2. Offline boot: no network setup; container runs `--network none`.
+3. Model sha256 matches pinned value and `abliterated: true`.
+4. Boot cairn signature and body hash verify.
+5. Non-empty model reply from the baked boot task; hr1 receipt signature and body sha verify.
+6. Optional console nudge line produces a second signed turn (not required for acceptance).
+
+## Honest limits / non-claims
+
+- Not a hardened security boundary against a human with physical access to the console/disk. Console input is optional steering for the shipped AI, not authentication.
+- No hardware attestation; the boot cairn is self-signed by the key generated on first boot.
+- No network services are exposed or assumed. Adding networking is out of scope for this spec version.
+- Model quality, refusal behavior, and speed depend on the pinned base model. Browser/boot speed is reported as measured in E2E only.
+- All evidence is self-run first-party; canonical/outside verification remains open.

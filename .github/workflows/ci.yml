@@ -1,0 +1,34 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install verification deps
+        run: python3 -m pip install --quiet cryptography
+      - name: Static checks
+        run: |
+          python3 -m py_compile agent/sole_agent.py scripts/verify_receipt.py scripts/e2e_summary.py
+          python3 - <<'PY'
+          import json, glob
+          for p in glob.glob('bases/*.json'):
+              d = json.load(open(p))
+              assert d.get('abliterated') is True, f'{p}: abliterated-only gate failed'
+              for k in ('base_id','base_name','model_url','model_sha256','model_size','license'):
+                  assert d.get(k), f'{p}: missing {k}'
+          print('static checks ok')
+          PY

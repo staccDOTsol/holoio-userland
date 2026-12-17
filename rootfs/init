@@ -1,0 +1,37 @@
+#!/bin/sh
+# HoloIO Sole init: only user is the shipped AI. No network, no getty, root locked.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Mount kernel filesystems only if needed (Docker provides them already).
+mountpoint -q /proc 2>/dev/null || mount -t proc proc /proc 2>/dev/null || true
+mountpoint -q /sys 2>/dev/null || mount -t sysfs sysfs /sys 2>/dev/null || true
+mountpoint -q /dev 2>/dev/null || mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mountpoint -q /tmp 2>/dev/null || mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+
+mkdir -p /var/lib/holoio /home/ai/workspace /tmp /run
+chown -R 1000:1000 /var/lib/holoio /home/ai 2>/dev/null || true
+chmod 700 /var/lib/holoio 2>/dev/null || true
+
+# Optional oneshot for E2E: kernel cmdline holoio.oneshot=1 or env HOLOIO_ONESHOT=1.
+if grep -q 'holoio.oneshot=1' /proc/cmdline 2>/dev/null; then
+  export HOLOIO_ONESHOT=1
+fi
+
+# Keep stdio on the console/serial device. No login shell is ever started.
+export HOME=/home/ai
+export HOLOIO_STATE_DIR=/var/lib/holoio
+export HOLOIO_WORKSPACE=/home/ai/workspace
+export HOLOIO_MODEL=/models/model.gguf
+export HOLOIO_MODEL_META=/etc/holoio/model.json
+export HOLOIO_BOOT_TASK=/etc/holoio/boot.task
+export HOLOIO_LLAMA_BIN=/usr/local/bin/llama-completion
+
+/sbin/su-exec 1000:1000 /usr/local/bin/sole_agent.py
+rc=$?
+echo "HOLOIO_SOLE_INIT agent exited rc=$rc" >/dev/ttyS0 2>/dev/null || echo "HOLOIO_SOLE_INIT agent exited rc=$rc"
+# Power off cleanly in a VM; in Docker init exits with the agent status.
+if [ -d /sys/firmware/efi ] || [ -e /proc/acpi ]; then
+  sync 2>/dev/null || true
+  poweroff -f 2>/dev/null || true
+fi
+exit $rc

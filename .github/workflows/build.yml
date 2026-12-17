@@ -1,0 +1,112 @@
+name: build-sole-artifacts
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      bases: ${{ steps.set.outputs.bases }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: set
+        run: echo "bases=$(jq -s -c '.' bases/*.json)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ${{ fromJson(needs.prepare.outputs.bases) }}
+        include:
+          - runner: ubuntu-24.04
+            iso_arch: amd64
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            iso_arch: arm64
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends python3 python3-cryptography cpio gzip xorriso mtools dosfstools grub-common grub-pc-bin grub-efi-amd64-bin grub-efi-arm64-bin || true
+          python3 -m pip install --quiet cryptography || true
+      - name: Prepare base manifest
+        run: |
+          python3 - <<'PY'
+          import json
+          base = json.loads('''${{ toJson(matrix.base) }}''')
+          assert base.get('abliterated') is True
+          json.dump(base, open('base.json','w'), indent=2)
+          PY
+      - name: Build image + ISO + offline container E2E
+        env:
+          BASE_JSON: base.json
+          OUT: dist
+        run: bash scripts/ci_build_artifacts.sh
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sole-${{ matrix.base.base_id }}-${{ matrix.iso_arch }}
+          path: |
+            dist/holoio-sole-*.iso
+            dist/initramfs-holoio-sole.cpio.gz
+            dist/vmlinuz-virt
+            dist/rootfs.tar.gz
+            dist/model.json
+            dist/SHA256SUMS
+            dist/e2e_container.json
+            dist/e2e_container_serial.log
+            dist/receipt_verify.json
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sole-*
+          path: artifacts
+      - name: Assemble release assets
+        run: |
+          mkdir -p release
+          for d in artifacts/sole-*; do
+            [ -d "$d" ] || continue
+            arch="${d##*-}"
+            for f in "$d"/*; do
+              b="$(basename "$f")"
+              case "$b" in
+                holoio-sole-*.iso) cp "$f" "release/$b" ;;
+                SHA256SUMS|e2e_container_serial.log|e2e_container.json|receipt_verify.json|rootfs.tar.gz|vmlinuz-virt|initramfs-holoio-sole.cpio.gz|model.json)
+                  cp "$f" "release/${arch}-${b}" ;;
+                *) cp "$f" "release/${arch}-${b}" ;;
+              esac
+            done
+          done
+          (cd release && sha256sum * > SHA256SUMS.release)
+          ls -lh release
+      - name: Publish release (edge on main, versioned on tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "HoloIO Sole $TAG" --notes "HoloIO Sole bootable abliterated-only AI OS $TAG. Built from ${GITHUB_SHA}." --latest
+            gh release upload "$TAG" release/* --clobber
+          else
+            TAG="edge"
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "HoloIO Sole edge" --notes "Rolling build from main ${GITHUB_SHA}. Rebuilt on every push."
+            gh release upload "$TAG" release/* --clobber
+          fi
+          gh release view "$TAG" --json tagName,url,assets --jq '{tagName,url,assets:[.assets[].name]}'
