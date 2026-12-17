@@ -132,7 +132,9 @@ def main() -> int:
         grub_cfg = """set timeout=1
 set default=0
 set timeout_style=menu
+search --no-floppy --label --set=root HOLOIO_ESP
 menuentry "HoloIO Userland" {
+  search --no-floppy --label --set=root HOLOIO_ESP
   linux /boot/vmlinuz-virt console=tty0 console=ttyS0 quiet
   initrd /boot/initramfs.cpio.gz
 }
