@@ -1,6 +1,6 @@
 # HoloIO Userland
 
-Qubes + Omarchy userland for HoloIO: compartmented, abliterated-first, privacy-first; no human in the loop ever required, console human steering optional and never a gate. **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. No login. All tools/modules/runtime/model are baked at build time (no runtime downloads). A human at the console/serial device may steer or nudge; never a gate.
+Qubes + Omarchy userland for HoloIO: online-capable, all dependencies baked at get-go, multiarch and multihardware, compartmented, abliterated-first, privacy-first; no human in the loop ever required, console human steering optional and never a gate. **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. No login. All tools/modules/runtime/model are baked at build time (no runtime downloads). A human at the console/serial device may steer or nudge; never a gate.
 
 - Online-capable; all deps baked at get-go. First task creatively assesses the networkless situation, invents a way out with baked modules/tools, and gets online if possible. After boot the shipped AI is free to connect, use the network, and do whatever it pleases; works offline if not.
 - Topology dynamics + multimodel: probes CPU/RAM/GPU/disks/network and may use maximum resources with any combination of available abliterated HoloIO models/tools (baked or HoloIO when online), all HoloIO.
@@ -16,6 +16,7 @@ Qubes + Omarchy userland for HoloIO: compartmented, abliterated-first, privacy-f
 - Artifacts: Docker image + bootable GRUB ISO + initramfs + kernel + `SHA256SUMS` + E2E JSON (see Releases)
 - Agent runtime: `agent/userland_agent.py` (Python stdlib + `cryptography`, Ed25519 `holo/cairn/1` + `hr1` receipts)
 - Init: `rootfs/init` (tiny root supervisor, runs the userland agent as `ai` uid 1000, root locked, no getty)
+- Multiarch + multihardware: core Linux images for amd64 and arm64 (GHCR multiarch manifest + per-arch ISOs); best-effort GitHub Actions builds for armv6, armv7, 386, ppc64le, s390x, riscv64; bootable via BIOS/UEFI GRUB ISO and QEMU/KVM, CPU-first llama.cpp with GPU/accelerator optional.
 - Bases: `bases/*.json` (abliterated-only gate); one image/ISO per base model
 - Rebuilds automatically on every push to upstream via GitHub Actions (`.github/workflows/build.yml`, `multiarch.yml`, `ci.yml`), multiarch containers on GHCR
 
