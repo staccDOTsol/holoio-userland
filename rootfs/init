@@ -10,6 +10,29 @@ mountpoint -q /tmp 2>/dev/null || mount -t tmpfs tmpfs /tmp 2>/dev/null || true
 # Make the root mount private so Bubblewrap can pivot_root in the initramfs VM.
 mount --make-rprivate / 2>/dev/null || true
 
+# Disk installer mode: kernel cmdline holoio.install=/dev/sdX or /dev/nvme0n1 (WIPES the disk).
+INSTALL_DISK=""
+for tok in $(cat /proc/cmdline 2>/dev/null); do
+  case "$tok" in
+    holoio.install=*) INSTALL_DISK="${tok#holoio.install=}" ;;
+  esac
+done
+if [ -n "$INSTALL_DISK" ]; then
+  if [ "$INSTALL_DISK" = "1" ]; then
+    for b in /sys/class/block/*; do
+      n="${b##*/}"
+      case "$n" in sd[a-z]|vd[a-z]|nvme[0-9]*n[0-9]|xvd[a-z]) INSTALL_DISK="/dev/$n"; break ;; esac
+    done
+  fi
+  echo "HOLOIO_USERLAND_INSTALL_START disk=$INSTALL_DISK" >/dev/console 2>/dev/null || true
+  HOLOIO_INSTALL_CONFIRM=WIPE /usr/bin/python3 /usr/local/bin/installer.py --disk "$INSTALL_DISK" --yes
+  IRC=$?
+  echo "HOLOIO_USERLAND_INSTALL_EXIT rc=$IRC" >/dev/console 2>/dev/null || true
+  sync 2>/dev/null || true
+  poweroff -f 2>/dev/null || true
+  exit $IRC
+fi
+
 mkdir -p /var/lib/holoio /home/ai/workspace /tmp /run /run/holoio
 chown 1002:1002 /run/holoio 2>/dev/null || chmod 777 /run/holoio 2>/dev/null || true
 mkdir -p /dev /proc /sys /dev/pts 2>/dev/null || true
@@ -18,6 +41,21 @@ chown -R 1000:1000 /var/lib/holoio /home/ai 2>/dev/null || true
 chown -R 1002:1002 /home/ai/workspace /home/aitools /home/ai/.toolhome 2>/dev/null || true
 chmod 700 /var/lib/holoio /home/ai/.toolhome 2>/dev/null || true
 chmod 755 /home/ai/workspace 2>/dev/null || true
+# Persistent state/workspace on installed disk (ext4 label HOLOIO_DATA), if present.
+STATE_DEV=""
+if command -v blkid >/dev/null 2>&1; then
+  STATE_DEV="$(blkid -L HOLOIO_DATA 2>/dev/null || true)"
+fi
+if [ -n "$STATE_DEV" ]; then
+  if mount -t ext4 "$STATE_DEV" /var/lib/holoio 2>/dev/null; then
+    mkdir -p /var/lib/holoio/workspace 2>/dev/null || true
+    mount --bind /var/lib/holoio/workspace /home/ai/workspace 2>/dev/null || true
+    chown -R 1000:1000 /var/lib/holoio 2>/dev/null || true
+    chown 1002:1002 /var/lib/holoio/workspace 2>/dev/null || true
+    chmod 700 /var/lib/holoio 2>/dev/null || true
+  fi
+fi
+
 # Tool compartment runs under a separate uid and socket; signer key stays uid 1000 only.
 /sbin/su-exec 1002:1002 /usr/bin/python3 /usr/local/bin/tool_runner.py >/dev/null 2>&1 &
 TOOL_PID=$!

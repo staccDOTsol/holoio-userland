@@ -21,7 +21,7 @@ echo "$MODEL_SHA  $MODEL_FILE" | sha256sum -c -
 echo "== preparing Alpine chroot build tools"
 [ -e "$ALPINE/dev/null" ] || mknod -m 666 "$ALPINE/dev/null" c 1 3
 cp /etc/resolv.conf "$ALPINE/etc/resolv.conf"
-chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod curl ethtool pciutils usbutils ca-certificates >/tmp/holoio-userland-chroot-apk.log 2>&1
+chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod curl ethtool parted e2fsprogs dosfstools grub grub-efi mtools pciutils usbutils ca-certificates >/tmp/holoio-userland-chroot-apk.log 2>&1
 mkdir -p "$ALPINE/src/llama.cpp"
 if [ ! -d "$B/llama.cpp/.git" ]; then
   git clone --depth 1 -q https://github.com/ggml-org/llama.cpp.git "$B/llama.cpp"
@@ -53,6 +53,7 @@ install -m 755 "$ALPINE/src/llama.cpp/build/bin/llama-completion" "$ROOTFS/usr/l
 install -m 644 "$MODEL_FILE" "$ROOTFS/models/model.gguf"
 install -m 755 "$REPO/agent/userland_agent.py" "$ROOTFS/usr/local/bin/userland_agent.py"
 install -m 755 "$REPO/agent/tool_runner.py" "$ROOTFS/usr/local/bin/tool_runner.py"
+install -m 755 "$REPO/agent/installer.py" "$ROOTFS/usr/local/bin/installer.py"
 install -m 755 "$REPO/rootfs/init" "$ROOTFS/init"
 install -m 644 "$REPO/etc/boot.task" "$ROOTFS/etc/holoio/boot.task"
 install -m 644 "$REPO/etc/passwd" "$ROOTFS/etc/passwd"

@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""HoloIO Userland disk installer.
+
+Wipes one explicit target disk (GPT): 512MiB EFI System Partition + ext4
+HOLOIO_DATA partition. Copies kernel + initramfs from the live ISO/USB source
+to the ESP, installs a GRUB x86_64-efi bootloader, and prepares persistent
+state/workspace on HOLOIO_DATA. Run only from the live HoloIO Userland image.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+
+def run(cmd: list[str], *, check: bool = True, timeout: int = 120) -> subprocess.CompletedProcess:
+    print("+", " ".join(cmd), flush=True)
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if p.stdout:
+        print(p.stdout[-2000:], flush=True)
+    if p.stderr:
+        print(p.stderr[-2000:], file=sys.stderr, flush=True)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"command failed ({p.returncode}): {' '.join(cmd)}")
+    return p
+
+
+def sha256_file(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def part_names(disk: str) -> tuple[str, str]:
+    if re.search(r"\d$", disk):
+        return disk + "p1", disk + "p2"
+    return disk + "1", disk + "2"
+
+
+def find_source_iso() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    """Find mounted source ISO/USB and return (mountpoint, kernel, initramfs)."""
+    candidates: list[str] = []
+    for tool in (["blkid", "-t", "TYPE=iso9660", "-o", "device"], ["blkid", "-o", "device", "-t", "TYPE=iso9660"]):
+        try:
+            p = subprocess.run(tool, capture_output=True, text=True, timeout=10)
+            if p.returncode == 0:
+                candidates += [x.strip() for x in p.stdout.splitlines() if x.strip()]
+        except Exception:
+            pass
+    candidates += ["/dev/sr0", "/dev/cdrom", "/dev/sda", "/dev/sdb", "/dev/vda"]
+    seen = set()
+    for dev in candidates:
+        if dev in seen or not os.path.exists(dev):
+            continue
+        seen.add(dev)
+        mp = pathlib.Path("/mnt/holoio-source")
+        mp.mkdir(parents=True, exist_ok=True)
+        run(["mount", "-o", "ro", dev, str(mp)], check=False)
+        for kname, iname in (("vmlinuz-virt", "initramfs.cpio.gz"), ("boot/vmlinuz-virt", "boot/initramfs.cpio.gz"), ("boot/vmlinuz-virt", "boot/initramfs-holoio-userland.cpio.gz")):
+            k = mp / kname
+            i = mp / iname
+            if k.exists() and i.exists():
+                return mp, k, i
+        run(["umount", str(mp)], check=False)
+    raise RuntimeError("source boot media not found (need /boot/vmlinuz-virt and initramfs.cpio.gz on mounted ISO/USB)")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--disk", required=True, help="target block device to WIPE, e.g. /dev/vda or /dev/nvme0n1")
+    ap.add_argument("--yes", action="store_true", help="confirm full disk wipe")
+    ap.add_argument("--state", default="/var/lib/holoio", help="runtime state dir (for key/receipt marker only)")
+    a = ap.parse_args()
+    if not a.yes:
+        print("refusing to wipe without --yes", file=sys.stderr)
+        return 2
+    disk = a.disk.strip()
+    if not re.match(r"^/dev/(sd[a-z]+|vd[a-z]+|nvme\d+n\d+|xvd[a-z]+)$", disk):
+        print(f"refusing unsupported or unsafe disk path: {disk}", file=sys.stderr)
+        return 2
+    if not pathlib.Path(disk).exists() or not pathlib.Path(disk).is_block_device():
+        print(f"not a block device: {disk}", file=sys.stderr)
+        return 2
+    if os.environ.get("HOLOIO_INSTALL_CONFIRM", "") != "WIPE":
+        # Require explicit env confirmation OR kernel-cmdline install (init sets env). Extra guard.
+        print("set HOLOIO_INSTALL_CONFIRM=WIPE to confirm", file=sys.stderr)
+        return 2
+    esp, rootp = part_names(disk)
+    result = {"schema": "holoio/userland-install/1", "disk": disk, "esp": esp, "root": rootp, "started_unix": int(time.time())}
+    src_mp, kernel, initramfs = find_source_iso()
+    result["source"] = {"kernel": sha256_file(kernel), "initramfs": sha256_file(initramfs)}
+    result["steps"] = []
+    # Wipe and partition GPT: ESP 512MiB + HOLOIO_DATA rest.
+    run(["umount", esp], check=False)
+    run(["umount", rootp], check=False)
+    run(["wipefs", "-a", "-f", disk], check=False)
+    run(["parted", "-s", disk, "mklabel", "gpt"])
+    run(["parted", "-s", disk, "mkpart", "ESP", "fat32", "1MiB", "513MiB"])
+    run(["parted", "-s", disk, "set", "1", "esp", "on"])
+    run(["parted", "-s", disk, "mkpart", "HOLOIO", "ext4", "513MiB", "100%"])
+    for cmd in (["blockdev", "--rereadpt", disk], ["partprobe", disk], ["partx", "-a", disk]):
+        run(cmd, check=False)
+    for _ in range(20):
+        if pathlib.Path(esp).exists() and pathlib.Path(rootp).exists():
+            break
+        time.sleep(0.5)
+    if not pathlib.Path(esp).exists() or not pathlib.Path(rootp).exists():
+        raise RuntimeError(f"partitions did not appear: {esp} {rootp}")
+    run(["mkfs.fat", "-F32", "-n", "HOLOIO_ESP", esp])
+    run(["mkfs.ext4", "-F", "-L", "HOLOIO_DATA", rootp])
+    esp_mp = pathlib.Path("/mnt/holoio-esp")
+    root_mp = pathlib.Path("/mnt/holoio-root")
+    esp_mp.mkdir(parents=True, exist_ok=True)
+    root_mp.mkdir(parents=True, exist_ok=True)
+    run(["mount", esp, str(esp_mp)])
+    run(["mount", rootp, str(root_mp)])
+    try:
+        (esp_mp / "boot").mkdir(parents=True, exist_ok=True)
+        (esp_mp / "boot" / "grub").mkdir(parents=True, exist_ok=True)
+        (esp_mp / "EFI" / "BOOT").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(kernel, esp_mp / "boot" / "vmlinuz-virt")
+        shutil.copy2(initramfs, esp_mp / "boot" / "initramfs.cpio.gz")
+        grub_cfg = """set timeout=0
+set default=0
+set timeout_style=hidden
+menuentry "HoloIO Userland" {
+  linux /boot/vmlinuz-virt console=tty0 console=ttyS0 quiet
+  initrd /boot/initramfs.cpio.gz
+}
+"""
+        (esp_mp / "boot" / "grub" / "grub.cfg").write_text(grub_cfg)
+        # Standalone GRUB x86_64-efi executable with embedded config; no NVRAM needed.
+        run([
+            "grub-mkstandalone", "-O", "x86_64-efi",
+            "-o", str(esp_mp / "EFI" / "BOOT" / "BOOTX64.EFI"),
+            "--modules=part_gpt part_msdos fat search search_fs_file search_label normal linux linuxefi configfile echo",
+            f"boot/grub/grub.cfg={esp_mp / 'boot' / 'grub' / 'grub.cfg'}",
+        ])
+        # Also copy a fallback grub.cfg at ESP root and kernel/initrd hashes.
+        shutil.copy2(esp_mp / "boot" / "grub" / "grub.cfg", esp_mp / "grub.cfg")
+        (root_mp / "workspace").mkdir(parents=True, exist_ok=True)
+        result.update({
+            "finished_unix": int(time.time()),
+            "esp_files": sorted(str(p.relative_to(esp_mp)) for p in esp_mp.rglob("*") if p.is_file())[:60],
+            "bootloader": "EFI/BOOT/BOOTX64.EFI (GRUB standalone x86_64-efi)",
+            "label_esp": "HOLOIO_ESP",
+            "label_data": "HOLOIO_DATA",
+        })
+        (root_mp / "installed.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        sums = []
+        for name, p in (("vmlinuz-virt", esp_mp / "boot" / "vmlinuz-virt"), ("initramfs.cpio.gz", esp_mp / "boot" / "initramfs.cpio.gz"), ("BOOTX64.EFI", esp_mp / "EFI" / "BOOT" / "BOOTX64.EFI")):
+            sums.append(f"{sha256_file(p)}  {name}")
+        (esp_mp / "SHA256SUMS").write_text("\n".join(sums) + "\n")
+        run(["sync"])
+    finally:
+        run(["umount", str(root_mp)], check=False)
+        run(["umount", str(esp_mp)], check=False)
+        run(["umount", str(src_mp)], check=False)
+    print("HOLOIO_USERLAND_INSTALL_OK " + json.dumps({k: result[k] for k in ("disk", "esp", "root", "bootloader", "source")}, sort_keys=True), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as e:
+        print("HOLOIO_USERLAND_INSTALL_ERROR " + json.dumps({"error": f"{type(e).__name__}: {e}"}), flush=True)
+        raise SystemExit(1)

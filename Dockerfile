@@ -32,18 +32,19 @@ ARG SOURCE_REVISION=c6e6487a2beee3a7aac559528a20fa88dbc8aa2e
 ARG LICENSE=apache-2.0
 ARG ABLITERATED=true
 RUN if [ "$ABLITERATED" != "true" ]; then echo "abliterated-only gate: refusing non-abliterated model"; exit 1; fi
-RUN apk add --no-cache python3 py3-cryptography busybox su-exec libstdc++ libgcc libgomp bubblewrap iproute2 dhcpcd kmod curl ethtool pciutils usbutils ca-certificates linux-virt
+RUN apk add --no-cache python3 py3-cryptography busybox su-exec libstdc++ libgcc libgomp bubblewrap iproute2 dhcpcd kmod curl parted e2fsprogs dosfstools grub grub-efi mtools ethtool pciutils usbutils ca-certificates linux-virt
 RUN mkdir -p /models /etc/holoio /usr/local/bin /var/lib/holoio /home/ai/workspace /tmp /run /dev /proc /sys
 COPY --from=llama-builder /src/llama.cpp/build/bin/llama-completion /usr/local/bin/llama-completion
 COPY --from=model /models/model.gguf /models/model.gguf
 COPY agent/userland_agent.py /usr/local/bin/userland_agent.py
 COPY agent/tool_runner.py /usr/local/bin/tool_runner.py
+COPY agent/installer.py /usr/local/bin/installer.py
 COPY rootfs/init /init
 COPY etc/boot.task /etc/holoio/boot.task
 COPY etc/passwd /etc/passwd
 COPY etc/group /etc/group
 COPY etc/shadow /etc/shadow
-RUN chmod 755 /init /usr/local/bin/userland_agent.py /usr/local/bin/tool_runner.py /usr/local/bin/llama-completion \
+RUN chmod 755 /init /usr/local/bin/userland_agent.py /usr/local/bin/tool_runner.py /usr/local/bin/installer.py /usr/local/bin/llama-completion \
  && chmod 4755 /usr/bin/bwrap \
  && chmod 600 /etc/shadow \
  && rm -rf /boot && rm -f /sbin/getty /bin/login /etc/securetty \
