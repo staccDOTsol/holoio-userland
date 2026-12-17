@@ -31,8 +31,8 @@ if ! grep -aq "HOLOIO_USERLAND_INSTALL_OK" "$LOG"; then
 fi
 
 echo "== UEFI boot of installed disk"
-OVMF_CODE="$(ls /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd 2>/dev/null | head -1)"
-OVMF_VARS_SRC="$(ls /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd 2>/dev/null | head -1)"
+OVMF_CODE="$(ls /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd 2>/dev/null | head -1 || true)"
+OVMF_VARS_SRC="$(ls /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd 2>/dev/null | head -1 || true)"
 [ -n "$OVMF_CODE" ] && [ -n "$OVMF_VARS_SRC" ] || { echo "OVMF firmware not found" >&2; exit 1; }
 cp "$OVMF_VARS_SRC" "$OUT/OVMF_VARS.fd"
 qemu-system-x86_64 -enable-kvm -cpu host -M q35 -m 2048 -smp 2 \
