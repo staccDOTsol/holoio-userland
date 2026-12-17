@@ -9,6 +9,11 @@ mountpoint -q /dev 2>/dev/null || mount -t devtmpfs devtmpfs /dev 2>/dev/null ||
 mountpoint -q /tmp 2>/dev/null || mount -t tmpfs tmpfs /tmp 2>/dev/null || true
 # Make the root mount private so Bubblewrap can pivot_root in the initramfs VM.
 mount --make-rprivate / 2>/dev/null || true
+# Load storage drivers early so installer and persistent state can see disks.
+for m in virtio_blk virtio_pci virtio_scsi sd_mod nvme nvme_core; do
+  modprobe "$m" >/dev/null 2>&1 || true
+done
+sleep 1 2>/dev/null || true
 
 # Disk installer mode: kernel cmdline holoio.install=/dev/sdX or /dev/nvme0n1 (WIPES the disk).
 INSTALL_DISK=""
