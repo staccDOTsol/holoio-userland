@@ -14,26 +14,35 @@ jobs:
   prepare:
     runs-on: ubuntu-24.04
     outputs:
-      bases: ${{ steps.set.outputs.bases }}
+      matrix: ${{ steps.set.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
       - id: set
-        run: echo "bases=$(jq -s -c '.' bases/*.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, glob
+          bases = [json.load(open(p)) for p in sorted(glob.glob('bases/*.json'))]
+          archs = [
+              {"runner": "ubuntu-24.04", "iso_arch": "amd64", "platform": "linux/amd64"},
+              {"runner": "ubuntu-24.04-arm", "iso_arch": "arm64", "platform": "linux/arm64"},
+          ]
+          jobs = []
+          for b in bases:
+              assert b.get("abliterated") is True, f"{b.get('base_id')}: abliterated-only gate failed"
+              for a in archs:
+                  j = {**b, **a}
+                  j["artifact"] = f"sole-{b['base_id']}-{a['iso_arch']}"
+                  jobs.append(j)
+          print("matrix=" + json.dumps(jobs, separators=(",", ":")))
+          PY
 
   build:
     needs: prepare
     strategy:
       fail-fast: false
       matrix:
-        base: ${{ fromJson(needs.prepare.outputs.bases) }}
-        include:
-          - runner: ubuntu-24.04
-            iso_arch: amd64
-            platform: linux/amd64
-          - runner: ubuntu-24.04-arm
-            iso_arch: arm64
-            platform: linux/arm64
-    runs-on: ${{ matrix.runner }}
+        job: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.job.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Install build tools
@@ -42,12 +51,34 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends python3 python3-cryptography cpio gzip xorriso mtools dosfstools grub-common grub-pc-bin grub-efi-amd64-bin grub-efi-arm64-bin || true
           python3 -m pip install --quiet cryptography || true
       - name: Prepare base manifest
+        env:
+          BASE_ID: ${{ matrix.job.base_id }}
+          BASE_NAME: ${{ matrix.job.base_name }}
+          MODEL_URL: ${{ matrix.job.model_url }}
+          MODEL_SHA256: ${{ matrix.job.model_sha256 }}
+          MODEL_SIZE: ${{ matrix.job.model_size }}
+          QUANT: ${{ matrix.job.quant }}
+          SOURCE_REPO: ${{ matrix.job.source_repo }}
+          SOURCE_REVISION: ${{ matrix.job.source_revision }}
+          LICENSE: ${{ matrix.job.license }}
+          ABLITERATED: ${{ matrix.job.abliterated }}
         run: |
           python3 - <<'PY'
-          import json
-          base = json.loads('''${{ toJson(matrix.base) }}''')
-          assert base.get('abliterated') is True
-          json.dump(base, open('base.json','w'), indent=2)
+          import json, os
+          d = {
+              "base_id": os.environ["BASE_ID"],
+              "base_name": os.environ["BASE_NAME"],
+              "model_url": os.environ["MODEL_URL"],
+              "model_sha256": os.environ["MODEL_SHA256"],
+              "model_size": int(os.environ["MODEL_SIZE"]),
+              "quant": os.environ["QUANT"],
+              "source_repo": os.environ["SOURCE_REPO"],
+              "source_revision": os.environ["SOURCE_REVISION"],
+              "license": os.environ["LICENSE"],
+              "abliterated": os.environ["ABLITERATED"].lower() == "true",
+          }
+          assert d["abliterated"] is True, "abliterated-only gate failed"
+          json.dump(d, open("base.json", "w"), indent=2)
           PY
       - name: Build image + ISO + offline container E2E
         env:
@@ -57,7 +88,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: sole-${{ matrix.base.base_id }}-${{ matrix.iso_arch }}
+          name: ${{ matrix.job.artifact }}
           path: |
             dist/holoio-sole-*.iso
             dist/initramfs-holoio-sole.cpio.gz
@@ -88,8 +119,7 @@ jobs:
               b="$(basename "$f")"
               case "$b" in
                 holoio-sole-*.iso) cp "$f" "release/$b" ;;
-                SHA256SUMS|e2e_container_serial.log|e2e_container.json|receipt_verify.json|rootfs.tar.gz|vmlinuz-virt|initramfs-holoio-sole.cpio.gz|model.json)
-                  cp "$f" "release/${arch}-${b}" ;;
+                SHA256SUMS) cp "$f" "release/${arch}-SHA256SUMS" ;;
                 *) cp "$f" "release/${arch}-${b}" ;;
               esac
             done
