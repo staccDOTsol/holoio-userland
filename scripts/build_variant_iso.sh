@@ -59,9 +59,9 @@ grub-mkrescue -o "$ISO" "$ISO_ROOT" > "$OUT/grub_mkrescue-${BASE_ID}.log" 2>&1
 # Direct KVM oneshot boot smoke test of this variant's rootfs/initramfs/model
 LOG="$OUT/e2e_direct_${BASE_ID}_serial.log"
 set +e
-timeout 150 qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 2048 -smp 4 \
+timeout 150 qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 4096 -smp 4 \
   -display none -serial file:"$LOG" -monitor none -no-reboot \
-  -kernel "$KERNEL" -initrd "$INITRAMFS" -append "console=ttyS0 holoio.oneshot=1" > "$OUT/e2e_direct_${BASE_ID}_qemu.log" 2>&1
+  -kernel "$KERNEL" -initrd "$INITRAMFS" -m 4096 -append "console=ttyS0 holoio.oneshot=1" > "$OUT/e2e_direct_${BASE_ID}_qemu.log" 2>&1
 RC=$?
 set -e
 echo "direct_rc=$RC"
