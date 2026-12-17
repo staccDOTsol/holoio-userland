@@ -13,6 +13,10 @@ mount --make-rprivate / 2>/dev/null || true
 for m in virtio_blk virtio_pci virtio_scsi sd_mod nvme nvme_core sr_mod cdrom ata_piix ata_generic ahci libata isofs ext4 vfat nls_iso8859_1 nls_utf8; do
   modprobe "$m" >/dev/null 2>&1 || true
 done
+# GPU + wireless drivers baked for local acceleration (ROCm/CUDA/Vulkan hardware) and online capability.
+for m in amdgpu amdkfd i915 xe nvidia nvidia_modeset mt7925e mt7925_common; do
+  modprobe "$m" >/dev/null 2>&1 || true
+done
 sleep 1 2>/dev/null || true
 
 # Disk installer mode: kernel cmdline holoio.install=/dev/sdX or /dev/nvme0n1 (WIPES the disk).
@@ -68,9 +72,19 @@ i=0; while [ ! -S /run/holoio/tool.sock ] && [ $i -lt 20 ]; do i=$((i+1)); sleep
 
 # Opportunistic online capability: offline is assumed, but if hardware exists, try to get online
 # with baked tools/modules. No runtime downloads. No operator/login.
-for m in virtio_net e1000 e1000e 8139cp 8139too r8169 igb ixgbe cdc_ether rndis_host usbnet; do
+for m in virtio_net e1000 e1000e 8139cp 8139too r8169 igb ixgbe cdc_ether rndis_host usbnet mt7925e; do
   modprobe "$m" >/dev/null 2>&1 || true
 done
+# Baked Wi-Fi credentials (optional local overlay; never committed): bring wlan0 up with wpa_supplicant before DHCP.
+if [ -f /etc/holoio/wpa_supplicant.conf ] && command -v wpa_supplicant >/dev/null 2>&1; then
+  mkdir -p /run/wpa_supplicant 2>/dev/null || true
+  i=0; while [ ! -d /sys/class/net/wlan0 ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5 2>/dev/null || sleep 1; done
+  if [ -d /sys/class/net/wlan0 ]; then
+    ip link set wlan0 up >/dev/null 2>&1 || true
+    wpa_supplicant -B -i wlan0 -c /etc/holoio/wpa_supplicant.conf -D nl80211 >/dev/null 2>&1 || wpa_supplicant -B -i wlan0 -c /etc/holoio/wpa_supplicant.conf >/dev/null 2>&1 || true
+    sleep 6 2>/dev/null || true
+  fi
+fi
 if command -v dhcpcd >/dev/null 2>&1; then
   for iface in /sys/class/net/*; do
     [ -e "$iface" ] || continue

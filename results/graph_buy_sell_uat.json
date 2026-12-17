@@ -1,0 +1,336 @@
+{
+  "schema": "holoio/userland-graph-buy-sell-uat/1",
+  "time_unix": 1797549192,
+  "buy_discover": {
+    "ok": true,
+    "schema": "holoio/compute-good/4",
+    "checked_unix": 1797549154,
+    "offer_count": 4,
+    "top_offers": [
+      {
+        "available": true,
+        "body_template": {
+          "est_seconds": 3600,
+          "gpu_class": "rtx-3090",
+          "job_spec": {
+            "command": "nvidia-smi",
+            "image": "nvidia/cuda:12.4.1-runtime-ubuntu22.04"
+          },
+          "wallet": "0x1234567890abcdef1234567890abcdef12345678"
+        },
+        "capabilities": [
+          "compute",
+          "cpu",
+          "gpu",
+          "isolated",
+          "job"
+        ],
+        "container": false,
+        "credits_equiv": 2600,
+        "description": "Submit a GPU job to Miak and pay with USDC on Base mainnet via x402. Price is per job: the GPU class hourly rate times the requested seconds (RTX 3090 $0.13/hr, RTX 4090 $0.40/hr, A100 80GB $0.49/hr, H100 $2.08/hr). Send gpu_class and est_seconds in the request body to get payment terms for that job, or send a quote_id from POST /v1/quote. Every completed job returns a public receipt anchored on Hedera mainnet topic 0.0.10985440. [RTX 3090]",
+        "duration": "hour",
+        "duration_probe_field": "est_seconds",
+        "endpoint": "https://miak.ai/v1/jobs/paid",
+        "hourly_usd": 0.13,
+        "hours": 1,
+        "id": "x402-2f04600be858",
+        "isolated": true,
+        "live_probe": {
+          "at": 1797549147,
+          "live_pass": true,
+          "status": 402
+        },
+        "matched_capabilities": [
+          "gpu"
+        ],
+        "method": "POST",
+        "price_basis": "live_probe_gpu_class_rate",
+        "price_micro_usdc": 130000,
+        "price_usd": 0.13,
+        "pricing_unit": "per_hour",
+        "provider": "miak.ai",
+        "quote_expires_unix": 1797549250,
+        "resources": {
+          "bandwidth_tb": 0.0,
+          "cpu_cores": 0,
+          "gpu": true,
+          "gpu_count": 1,
+          "gpu_model": "rtx 3090",
+          "ram_gb": 0.0,
+          "region": "global",
+          "runtime": "unknown",
+          "storage_gb": 0.0,
+          "vram_gb": 24.0
+        },
+        "sandbox": false,
+        "score": 8.37,
+        "source": "x402_bazaar_live",
+        "supported_durations": [
+          "hour",
+          "day",
+          "week",
+          "month"
+        ],
+        "verified": false,
+        "x402": {
+          "accepts": [
+            {
+              "amount": "130000",
+              "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              "extra": {
+                "name": "USD Coin",
+                "version": "2"
+              },
+              "maxTimeoutSeconds": 120,
+              "network": "eip155:8453",
+              "payTo": "0x4DB3e318FC3B2fFf4e148839Be876bCF2aD62282",
+              "scheme": "exact"
+            }
+          ],
+          "price_usd": 0.13,
+          "quote_note": "",
+          "version": 2
+        }
+      },
+      {
+        "available": true,
+        "body_template": {
+          "est_seconds": 3600,
+          "gpu_class": "rtx-4090",
+          "job_spec": {
+            "command": "nvidia-smi",
+            "image": "nvidia/cuda:12.4.1-runtime-ubuntu22.04"
+          },
+          "wallet": "0x1234567890abcdef1234567890abcdef12345678"
+        },
+        "capabilities": [
+          "compute",
+          "cpu",
+          "gpu",
+          "isolated",
+          "job"
+        ],
+        "container": false,
+        "credits_equiv": 8000,
+        "description": "Submit a GPU job to Miak and pay with USDC on Base mainnet via x402. Price is per job: the GPU class hourly rate times the requested seconds (RTX 3090 $0.13/hr, RTX 4090 $0.40/hr, A100 80GB $0.49/hr, H100 $2.08/hr). Send gpu_class and est_seconds in the request body to get payment terms for that job, or send a quote_id from POST /v1/quote. Every completed job returns a public receipt anchored on Hedera mainnet topic 0.0.10985440. [RTX 4090]",
+        "duration": "hour",
+        "duration_probe_field": "est_seconds",
+        "endpoint": "https://miak.ai/v1/jobs/paid",
+        "hourly_usd": 0.4,
+        "hours": 1,
+        "id": "x402-0116e26e5f5b",
+        "isolated": true,
+        "live_probe": {
+          "at": 1797549147,
+          "live_pass": true,
+          "status": 402
+        },
+        "matched_capabilities": [
+          "gpu"
+        ],
+        "method": "POST",
+        "price_basis": "live_probe_gpu_class_rate",
+        "price_micro_usdc": 400000,
+        "price_usd": 0.4,
+        "pricing_unit": "per_hour",
+        "provider": "miak.ai",
+        "quote_expires_unix": 1797549250,
+        "resources": {
+          "bandwidth_tb": 0.0,
+          "cpu_cores": 0,
+          "gpu": true,
+          "gpu_count": 1,
+          "gpu_model": "rtx 4090",
+          "ram_gb": 0.0,
+          "region": "global",
+          "runtime": "unknown",
+          "storage_gb": 0.0,
+          "vram_gb": 24.0
+        },
+        "sandbox": false,
+        "score": 8.1,
+        "source": "x402_bazaar_live",
+        "supported_durations": [
+          "hour",
+          "day",
+          "week",
+          "month"
+        ],
+        "verified": false,
+        "x402": {
+          "accepts": [
+            {
+              "amount": "400000",
+              "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              "extra": {
+                "name": "USD Coin",
+                "version": "2"
+              },
+              "maxTimeoutSeconds": 120,
+              "network": "eip155:8453",
+              "payTo": "0x4DB3e318FC3B2fFf4e148839Be876bCF2aD62282",
+              "scheme": "exact"
+            }
+          ],
+          "price_usd": 0.4,
+          "quote_note": "",
+          "version": 2
+        }
+      },
+      {
+        "available": true,
+        "body_template": {
+          "est_seconds": 3600,
+          "gpu_class": "a100-80gb",
+          "job_spec": {
+            "command": "nvidia-smi",
+            "image": "nvidia/cuda:12.4.1-runtime-ubuntu22.04"
+          },
+          "wallet": "0x1234567890abcdef1234567890abcdef12345678"
+        },
+        "capabilities": [
+          "compute",
+          "cpu",
+          "gpu",
+          "isolated",
+          "job"
+        ],
+        "container": false,
+        "credits_equiv": 9800,
+        "description": "Submit a GPU job to Miak and pay with USDC on Base mainnet via x402. Price is per job: the GPU class hourly rate times the requested seconds (RTX 3090 $0.13/hr, RTX 4090 $0.40/hr, A100 80GB $0.49/hr, H100 $2.08/hr). Send gpu_class and est_seconds in the request body to get payment terms for that job, or send a quote_id from POST /v1/quote. Every completed job returns a public receipt anchored on Hedera mainnet topic 0.0.10985440. [A100 80GB]",
+        "duration": "hour",
+        "duration_probe_field": "est_seconds",
+        "endpoint": "https://miak.ai/v1/jobs/paid",
+        "hourly_usd": 0.49,
+        "hours": 1,
+        "id": "x402-5452e3510ac3",
+        "isolated": true,
+        "live_probe": {
+          "at": 1797549147,
+          "live_pass": true,
+          "status": 402
+        },
+        "matched_capabilities": [
+          "gpu"
+        ],
+        "method": "POST",
+        "price_basis": "live_probe_gpu_class_rate",
+        "price_micro_usdc": 490000,
+        "price_usd": 0.49,
+        "pricing_unit": "per_hour",
+        "provider": "miak.ai",
+        "quote_expires_unix": 1797549250,
+        "resources": {
+          "bandwidth_tb": 0.0,
+          "cpu_cores": 0,
+          "gpu": true,
+          "gpu_count": 1,
+          "gpu_model": "a100",
+          "ram_gb": 0.0,
+          "region": "global",
+          "runtime": "unknown",
+          "storage_gb": 0.0,
+          "vram_gb": 80.0
+        },
+        "sandbox": false,
+        "score": 8.01,
+        "source": "x402_bazaar_live",
+        "supported_durations": [
+          "hour",
+          "day",
+          "week",
+          "month"
+        ],
+        "verified": false,
+        "x402": {
+          "accepts": [
+            {
+              "amount": "490000",
+              "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              "extra": {
+                "name": "USD Coin",
+                "version": "2"
+              },
+              "maxTimeoutSeconds": 120,
+              "network": "eip155:8453",
+              "payTo": "0x4DB3e318FC3B2fFf4e148839Be876bCF2aD62282",
+              "scheme": "exact"
+            }
+          ],
+          "price_usd": 0.49,
+          "quote_note": "",
+          "version": 2
+        }
+      }
+    ],
+    "catalog_offer_count": 25,
+    "importantly": "live compute discovery for buying GPU/inference"
+  },
+  "buy_rent_quote": {
+    "status": 402,
+    "error": "Payment Required: x402 compute rent hour (0.13 USD, USDC on Solana/Base/X Layer) or prepaid HoloIO credits via aichat /api/build/run",
+    "accepts_count": 1,
+    "passthru": true,
+    "prepaid_alternative": {
+      "durations": [
+        "hour",
+        "day",
+        "week",
+        "month"
+      ],
+      "endpoint": "https://aichat.fyi/api/build/run",
+      "header": "X-Holosol-Session",
+      "rule": "live bonding-curve credits x duration multiplier"
+    },
+    "keys": [
+      "accepts",
+      "cairn_passthrough",
+      "capabilities_known",
+      "classifier",
+      "error",
+      "note",
+      "passthru",
+      "prepaid_alternative",
+      "quote",
+      "rediscovery",
+      "requirements",
+      "requirements_explicit",
+      "resource",
+      "resources_known",
+      "what_is_good_compute",
+      "x402Version"
+    ]
+  },
+  "sell_health": {
+    "abliterated": true,
+    "gpu_backend": "cpu",
+    "key_management": "agent-generated Ed25519 key; no wallet keys baked",
+    "model": "HoloIO Qwen3.5-0.8B abliterated v3",
+    "model_sha256": "x",
+    "network": "solana-mainnet",
+    "ok": true,
+    "payTo": "2zjES1Qs43p9tQfcGV9isFWtMCuPuSDxYx7bZWJepb3C",
+    "price_lamports": 100000,
+    "service": "holoio-userland-seller/1",
+    "status": 200
+  },
+  "sell_payment_required": {
+    "status": 402,
+    "error": "payment_required",
+    "accepts_count": 1,
+    "payTo_matches_agent": true,
+    "price_lamports": "100000"
+  },
+  "payment_verify_checks": {
+    "invalid_format": true
+  },
+  "note": "seller verifies Solana getTransaction recipient balance delta >= price; no wallet keys baked (agent-generated Ed25519 key is payTo); live paid seller call not executed.",
+  "checks": {
+    "discover_ok": true,
+    "rent_returns_x402_challenge": true,
+    "seller_health_ok": true,
+    "seller_requires_payment": true,
+    "seller_verify_rejects_bad_sig": true
+  },
+  "all_checks_true": true
+}

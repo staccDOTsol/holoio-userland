@@ -64,14 +64,62 @@ def find_source_iso() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
         seen.add(dev)
         mp = pathlib.Path("/mnt/holoio-source")
         mp.mkdir(parents=True, exist_ok=True)
-        run(["mount", "-o", "ro", dev, str(mp)], check=False)
+        mnt = subprocess.run(["mount", "-o", "ro", dev, str(mp)], capture_output=True, text=True, timeout=15)
+        if mnt.returncode != 0:
+            continue
         for kname, iname in (("vmlinuz-virt", "initramfs.cpio.gz"), ("boot/vmlinuz-virt", "boot/initramfs.cpio.gz"), ("boot/vmlinuz-virt", "boot/initramfs-holoio-userland.cpio.gz")):
             k = mp / kname
             i = mp / iname
             if k.exists() and i.exists():
                 return mp, k, i
-        run(["umount", str(mp)], check=False)
+        subprocess.run(["umount", str(mp)], capture_output=True, text=True, timeout=15)
     raise RuntimeError("source boot media not found (need /boot/vmlinuz-virt and initramfs.cpio.gz on mounted ISO/USB)")
+
+
+def find_local_boot_source_copy() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    """Copy kernel+initramfs from a local /holoio or /boot partition into /tmp before wiping target disk."""
+    dest = pathlib.Path("/tmp/holoio-install-src")
+    dest.mkdir(parents=True, exist_ok=True)
+    mp = pathlib.Path("/mnt/holoio-local-src")
+    mp.mkdir(parents=True, exist_ok=True)
+    devs: list[str] = []
+    try:
+        p = subprocess.run(["blkid", "-L", "HOLOIOBOOT"], capture_output=True, text=True, timeout=5)
+        if p.returncode == 0 and p.stdout.strip():
+            devs.append(p.stdout.strip().splitlines()[0].strip())
+    except Exception:
+        pass
+    for entry in sorted(pathlib.Path("/sys/class/block").glob("*")):
+        n = entry.name
+        if re.match(r"^(sd[a-z]+\d+|vd[a-z]+\d+|nvme\d+n\d+p\d+|xvd[a-z]+\d+|mmcblk\d+p\d+)$", n):
+            devs.append("/dev/" + n)
+    seen = set()
+    for dev in devs:
+        if dev in seen or not os.path.exists(dev):
+            continue
+        seen.add(dev)
+        r = subprocess.run(["mount", "-o", "ro", dev, str(mp)], capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            continue
+        try:
+            for kname, iname in (
+                ("holoio/vmlinuz-virt", "holoio/initramfs-holoio-userland.cpio.gz"),
+                ("holoio/vmlinuz-gpu", "holoio/initramfs-holoio-gpu.cpio.gz"),
+                ("boot/vmlinuz-virt", "boot/initramfs.cpio.gz"),
+                ("boot/vmlinuz-virt", "boot/initramfs-holoio-userland.cpio.gz"),
+                ("boot/vmlinuz-virt", "boot/initramfs-holoio-gpu.cpio.gz"),
+            ):
+                k = mp / kname
+                i = mp / iname
+                if k.exists() and i.exists():
+                    kc = dest / "vmlinuz-virt"
+                    ic = dest / "initramfs.cpio.gz"
+                    shutil.copy2(k, kc)
+                    shutil.copy2(i, ic)
+                    return dest, kc, ic
+        finally:
+            subprocess.run(["umount", str(mp)], capture_output=True, text=True, timeout=15)
+    raise RuntimeError("source boot media not found (tried ISO/USB and local /holoio or /boot partitions)")
 
 
 def main() -> int:
@@ -96,7 +144,10 @@ def main() -> int:
         return 2
     esp, rootp = part_names(disk)
     result = {"schema": "holoio/userland-install/1", "disk": disk, "esp": esp, "root": rootp, "started_unix": int(time.time())}
-    src_mp, kernel, initramfs = find_source_iso()
+    try:
+        src_mp, kernel, initramfs = find_source_iso()
+    except Exception:
+        src_mp, kernel, initramfs = find_local_boot_source_copy()
     result["source"] = {"kernel": sha256_file(kernel), "initramfs": sha256_file(initramfs)}
     result["steps"] = []
     # Wipe and partition GPT: ESP 1.5GiB + HOLOIO_DATA rest.
@@ -129,14 +180,17 @@ def main() -> int:
         (esp_mp / "EFI" / "BOOT").mkdir(parents=True, exist_ok=True)
         shutil.copy2(kernel, esp_mp / "boot" / "vmlinuz-virt")
         shutil.copy2(initramfs, esp_mp / "boot" / "initramfs.cpio.gz")
-        grub_cfg = """set timeout=1
+        grub_cfg = """set timeout=2
 set default=0
 set timeout_style=menu
 search --no-floppy --label --set=root HOLOIO_ESP
 menuentry "HoloIO Userland" {
   search --no-floppy --label --set=root HOLOIO_ESP
-  linux /boot/vmlinuz-virt console=tty0 console=ttyS0 quiet
+  echo Loading HoloIO kernel...
+  linux /boot/vmlinuz-virt console=tty0 loglevel=7 ignore_loglevel
+  echo Loading HoloIO initramfs...
   initrd /boot/initramfs.cpio.gz
+  echo Booting HoloIO...
 }
 """
         (esp_mp / "boot" / "grub" / "grub.cfg").write_text(grub_cfg)
@@ -147,6 +201,9 @@ menuentry "HoloIO Userland" {
             "--modules=part_gpt part_msdos fat search search_fs_file search_label normal linux configfile echo",
             f"boot/grub/grub.cfg={esp_mp / 'boot' / 'grub' / 'grub.cfg'}",
         ])
+        # Also expose the same GRUB EFI at EFI/holoio/grubx64.efi so existing firmware entries keep booting after wipe.
+        (esp_mp / "EFI" / "holoio").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(esp_mp / "EFI" / "BOOT" / "BOOTX64.EFI", esp_mp / "EFI" / "holoio" / "grubx64.efi")
         # Also copy a fallback grub.cfg at ESP root and kernel/initrd hashes.
         shutil.copy2(esp_mp / "boot" / "grub" / "grub.cfg", esp_mp / "grub.cfg")
         (root_mp / "workspace").mkdir(parents=True, exist_ok=True)

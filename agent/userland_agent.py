@@ -21,8 +21,12 @@ import select
 import socket
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -63,6 +67,37 @@ SANDBOX_BIN = "/usr/bin/bwrap"
 ALLOW_NET = False
 SANDBOX_OK = False
 TOOL_SOCKET = pathlib.Path(os.environ.get("HOLOIO_TOOL_SOCKET", "/run/holoio/tool.sock"))
+GRAPH_BASE = os.environ.get("HOLOIO_GRAPH_BASE", "https://rpc.holosol.xyz")
+SOLANA_RPC = os.environ.get("HOLOIO_SOLANA_RPC", "https://api.mainnet-beta.solana.com")
+SELL_PORT = int(os.environ.get("HOLOIO_SELL_PORT", "8080"))
+SELL_PRICE_LAMPORTS = int(os.environ.get("HOLOIO_SELL_PRICE_LAMPORTS", "100000"))
+MODEL_LOCK = threading.Lock()
+_SELL_SEEN: set[str] = set()
+
+
+def gpu_backend_name() -> str:
+    """Best available local GPU backend from real DRM devices + baked libraries."""
+    try:
+        drm = pathlib.Path("/sys/class/drm")
+        cards = []
+        if drm.exists():
+            for c in sorted(drm.glob("card[0-9]*")):
+                if "-" in c.name:
+                    continue
+                try:
+                    vendor = (c / "device" / "vendor").read_text().strip().lower()
+                except Exception:
+                    vendor = ""
+                cards.append(vendor)
+        if any(pathlib.Path("/dev/dri").glob("renderD*")) and pathlib.Path("/usr/lib/libggml-vulkan.so").exists():
+            return "vulkan"
+        if cards and any(v == "0x1002" for v in cards) and pathlib.Path("/dev/kfd").exists():
+            return "rocm"
+        if any(v == "0x10de" for v in cards) or any(pathlib.Path("/dev").glob("nvidia[0-9]*")):
+            return "cuda"
+    except Exception:
+        pass
+    return "cpu"
 
 
 def online_probe() -> bool:
@@ -79,6 +114,11 @@ def online_probe() -> bool:
 
 def bwrap_prefix(*, bind_workspace: bool, share_net: bool) -> list[str]:
     args = [SANDBOX_BIN, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    for devp in ("/dev/dri", "/dev/kfd"):
+        if pathlib.Path(devp).exists():
+            args += ["--dev-bind", devp, devp]
+    for nv in sorted(pathlib.Path("/dev").glob("nvidia[0-9]*")) if pathlib.Path("/dev").exists() else []:
+        args += ["--dev-bind", str(nv), str(nv)]
     # Capability compartment: the model/tools cannot read the signer key or receipts.
     args += ["--tmpfs", "/var/lib/holoio"]
     if bind_workspace:
@@ -353,26 +393,35 @@ def clean_completion(text: str, prompt: str) -> str:
 
 
 def run_completion(prompt: str, max_new: int = MAX_NEW) -> str:
-    cmd = [
-        LLAMA_BIN,
-        "-m", str(MODEL_PATH),
-        "-p", prompt,
-        "-n", str(max_new),
-        "--temp", "0",
-        "--seed", "1",
-        "-c", str(CONTEXT_TOKENS),
-        "-t", str(THREADS),
-        "--no-display-prompt",
-        "--simple-io",
-        "-no-cnv",
-        "--no-warmup",
-    ]
-    if SANDBOX_OK:
-        cmd = bwrap_prefix(bind_workspace=False, share_net=False) + cmd
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
-    if res.returncode != 0:
-        raise RuntimeError(f"llama-completion exit {res.returncode}: {(res.stderr or res.stdout)[-500:]}")
-    return clean_completion(res.stdout, prompt)
+    def _run(use_gpu: bool):
+        cmd = [LLAMA_BIN, "-m", str(MODEL_PATH)]
+        if use_gpu:
+            cmd += ["--gpu-layers", "99", "--fit", "on"]
+        cmd += [
+            "-p", prompt,
+            "-n", str(max_new),
+            "--temp", "0",
+            "--seed", "1",
+            "-c", str(CONTEXT_TOKENS),
+            "-t", str(THREADS),
+            "--no-display-prompt",
+            "--simple-io",
+            "-no-cnv",
+            "--no-warmup",
+        ]
+        if SANDBOX_OK:
+            cmd = bwrap_prefix(bind_workspace=False, share_net=False) + cmd
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        if res.returncode != 0:
+            raise RuntimeError(f"llama-completion exit {res.returncode}: {(res.stderr or res.stdout)[-500:]}")
+        return clean_completion(res.stdout, prompt)
+    gpu = gpu_backend_name() != "cpu"
+    if gpu:
+        try:
+            return _run(True)
+        except Exception:
+            pass
+    return _run(False)
 
 
 def run_tool_blocks(text: str) -> list[dict]:
@@ -431,6 +480,183 @@ def run_tool_blocks(text: str) -> list[dict]:
     return results
 
 
+def b58encode(raw: bytes) -> str:
+    alpha = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    n = int.from_bytes(raw, "big")
+    out = ""
+    while n:
+        n, rem = divmod(n, 58)
+        out = alpha[rem] + out
+    pad = len(raw) - len(raw.lstrip(b"\x00"))
+    return "1" * pad + (out or "")
+
+
+def solana_address(key: Ed25519PrivateKey) -> str:
+    pub = key.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    return b58encode(pub)
+
+
+def graph_discover() -> dict:
+    url = GRAPH_BASE + "/holoio/v1/compute/good?duration=hour&capability=gpu&task=inference&model=HoloIO%20Qwen3.5-0.8B%20abliterated%20v3"
+    req = urllib.request.Request(url, headers={"accept": "application/json", "user-agent": "holoio-userland-graph/1"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        d = json.loads(r.read())
+    offers = d.get("offers") or d.get("results") or d.get("items") or []
+    return {"ok": True, "schema": d.get("schema"), "checked_unix": d.get("checked_unix"), "offer_count": len(offers) if isinstance(offers, list) else 0, "top_offers": offers[:3] if isinstance(offers, list) else [], "catalog_offer_count": d.get("catalog_offer_count"), "importantly": "live compute discovery for buying GPU/inference"}
+
+
+def graph_rent_quote(prompt: str = "small local inference task for HoloIO Userland") -> dict:
+    body = {"duration": "hour", "capability": ["gpu"], "task": "inference", "model": "HoloIO Qwen3.5-0.8B abliterated v3", "prompt": prompt[:160], "min_vram_gb": 8}
+    hdrs = {"content-type": "application/json", "accept": "application/json", "user-agent": "holoio-userland-graph/1"}
+    sig = os.environ.get("X402_PAYMENT_SIGNATURE") or os.environ.get("PAYMENT_SIGNATURE") or ""
+    if sig:
+        hdrs["PAYMENT-SIGNATURE"] = sig
+    req = urllib.request.Request(GRAPH_BASE + "/holoio/v1/compute/rent", data=json.dumps(body).encode(), method="POST", headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return {"status": r.status, "body": json.loads(r.read()), "payment_header_sent": bool(sig)}
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            j = json.loads(raw)
+        except Exception:
+            j = {"raw": raw[:200].decode("utf-8", "replace")}
+        return {"status": e.code, "body": j, "payment_header_sent": bool(sig), "error": j.get("error")}
+    except Exception as e:
+        return {"status": 0, "error": f"{type(e).__name__}: {e}"[:200]}
+
+
+def verify_solana_payment(sig: str, pay_to: str, lamports: int) -> tuple[bool, str]:
+    if not re.match(r"^[1-9A-HJ-NP-Za-km-z]{40,100}$", sig or ""):
+        return False, "invalid_signature_format"
+    if sig in _SELL_SEEN:
+        return False, "signature_reused"
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "getTransaction", "params": [sig, {"encoding": "json", "maxSupportedTransactionVersion": 0}]}
+    req = urllib.request.Request(SOLANA_RPC, data=json.dumps(payload).encode(), method="POST", headers={"content-type": "application/json", "user-agent": "holoio-userland-seller/1"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.loads(r.read())
+    except Exception as e:
+        return False, f"rpc_error:{type(e).__name__}:{e}"[:120]
+    res = d.get("result")
+    if not res:
+        return False, "tx_not_found"
+    meta = res.get("meta") or {}
+    if meta.get("err") is not None:
+        return False, "tx_failed"
+    msg = (res.get("transaction") or {}).get("message") or {}
+    keys = []
+    for k in (msg.get("accountKeys") or []):
+        keys.append(k.get("pubkey") if isinstance(k, dict) else k)
+    if pay_to not in keys:
+        return False, "recipient_not_in_tx"
+    idx = keys.index(pay_to)
+    pre = meta.get("preBalances") or []
+    post = meta.get("postBalances") or []
+    if idx >= len(pre) or idx >= len(post) or (int(post[idx]) - int(pre[idx])) < int(lamports):
+        return False, "insufficient_sol_received"
+    _SELL_SEEN.add(sig)
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        append_jsonl(STATE_DIR / "seller_payments.jsonl", {"ts": int(time.time()), "sig": sig, "pay_to": pay_to, "lamports": int(post[idx]) - int(pre[idx])})
+    except Exception:
+        pass
+    return True, "ok"
+
+
+class _SellerHandler(BaseHTTPRequestHandler):
+    agent = None
+
+    def log_message(self, fmt, *args):
+        return
+
+    def _send(self, code: int, obj: dict, extra: dict | None = None) -> None:
+        raw = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("access-control-allow-origin", "*")
+        self.send_header("content-length", str(len(raw)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _offer(self) -> dict:
+        ag = self.agent
+        return {
+            "x402Version": 2,
+            "error": "payment_required",
+            "accepts": [{
+                "scheme": "exact",
+                "network": "solana:mainnet",
+                "asset": "SOL",
+                "payTo": solana_address(ag.key),
+                "maxAmountRequired": str(SELL_PRICE_LAMPORTS),
+                "resource": "http://0.0.0.0:%d/v1/chat/completions" % SELL_PORT,
+                "description": "HoloIO Userland local abliterated inference (SOL payment, on-chain verified getTransaction)",
+                "mimeType": "application/json",
+            }],
+        }
+
+    def do_GET(self):
+        ag = self.agent
+        if self.path in ("/", "/health"):
+            self._send(200, {"ok": True, "service": "holoio-userland-seller/1", "model": ag.meta.get("base"), "model_sha256": ag.meta.get("sha256"), "abliterated": True, "payTo": solana_address(ag.key), "price_lamports": SELL_PRICE_LAMPORTS, "network": "solana-mainnet", "gpu_backend": gpu_backend_name(), "key_management": "agent-generated Ed25519 key; no wallet keys baked"})
+        elif self.path in ("/v1/models", "/models"):
+            self._send(200, {"object": "list", "data": [{"id": "holoio-userland-abliterated", "object": "model", "owned_by": "holoio-userland", "base_model": ag.meta.get("base"), "abliterated": True}]})
+        else:
+            self._send(404, {"error": "not_found"})
+
+    def do_POST(self):
+        ag = self.agent
+        if self.path not in ("/v1/chat/completions", "/v1/completions"):
+            self._send(404, {"error": "not_found"})
+            return
+        try:
+            n = int(self.headers.get("content-length") or "0")
+            body = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
+        except Exception:
+            body = {}
+        pay = (self.headers.get("x-holio-payment") or self.headers.get("payment-signature") or self.headers.get("x-payment") or body.get("payment_signature") or "").strip()
+        if not pay:
+            self._send(402, self._offer(), {"PAYMENT-REQUIRED": "1"})
+            return
+        ok, why = verify_solana_payment(pay, solana_address(ag.key), SELL_PRICE_LAMPORTS)
+        if not ok:
+            offer = self._offer()
+            offer["error"] = "payment_invalid: " + why
+            self._send(402, offer)
+            return
+        msgs = body.get("messages") or []
+        prompt = ""
+        if isinstance(msgs, list) and msgs:
+            last = msgs[-1]
+            prompt = str((last or {}).get("content") or "") if isinstance(last, dict) else str(last)
+        if not prompt:
+            prompt = str(body.get("prompt") or "").strip()
+        if not prompt:
+            self._send(400, {"error": "prompt_required"})
+            return
+        max_new = max(1, min(256, int(body.get("max_tokens") or 120)))
+        try:
+            with MODEL_LOCK:
+                text = run_completion(prompt[:2000], max_new=max_new)
+        except Exception as e:
+            self._send(500, {"error": "inference_failed", "detail": f"{type(e).__name__}: {e}"[:200]})
+            return
+        payload = {"v": 1, "kind": "userland.sell", "f": "holo-f/1", "slot": 0, "ts": int(time.time()), "offline": False, "sig_alg": "ed25519", "key": pubhex(ag.key), "model_sha256": ag.meta.get("sha256"), "base": ag.meta.get("base"), "payment_sig": pay, "body": sha256_hex(text.encode())}
+        receipt = make_hr1(payload, ag.key)
+        out = {"id": "chatcmpl-holoio-" + uuid.uuid4().hex[:12], "object": "chat.completion", "created": int(time.time()), "model": "holoio-userland-abliterated", "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}], "usage": {"prompt_tokens": max(1, len(prompt) // 4), "completion_tokens": max(1, len(text) // 4), "total_tokens": max(1, (len(prompt) + len(text)) // 4)}, "holoio_receipt": receipt, "holoio_payment": {"network": "solana-mainnet", "sig": pay, "lamports": SELL_PRICE_LAMPORTS}}
+        self._send(200, out)
+
+
+def start_seller_server(agent) -> tuple[str, int]:
+    _SellerHandler.agent = agent
+    srv = ThreadingHTTPServer(("0.0.0.0", SELL_PORT), _SellerHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return ("0.0.0.0", SELL_PORT)
+
+
 class UserlandAgent:
     def __init__(self) -> None:
         global ALLOW_NET, SANDBOX_OK
@@ -444,6 +670,31 @@ class UserlandAgent:
         self.hw = hardware_probe()
         ALLOW_NET = bool(self.hw.get("online"))
         SANDBOX_OK = sandbox_probe()
+        self.seller = None
+
+    def graph_advance(self) -> dict:
+        rec = {"schema": "holoio/userland-graph/1", "ts": int(time.time()), "online": True, "discover": None, "buy_quote": None, "sell": None}
+        try:
+            rec["discover"] = graph_discover()
+        except Exception as e:
+            rec["discover_error"] = f"{type(e).__name__}: {e}"[:200]
+        try:
+            rec["buy_quote"] = graph_rent_quote("HoloIO Userland wants to buy graph inference compute")
+        except Exception as e:
+            rec["buy_error"] = f"{type(e).__name__}: {e}"[:200]
+        if self.seller:
+            try:
+                rec["sell"] = {"url": f"http://0.0.0.0:{self.seller[1]}/v1/chat/completions", "health": f"http://0.0.0.0:{self.seller[1]}/health", "pay_to": solana_address(self.key), "price_lamports": SELL_PRICE_LAMPORTS, "asset": "SOL", "network": "solana-mainnet", "verify": "solana getTransaction recipient delta >= price"}
+            except Exception as e:
+                rec["sell_error"] = f"{type(e).__name__}: {e}"[:200]
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            (STATE_DIR / "graph.json").write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n")
+            append_jsonl(STATE_DIR / "graph.jsonl", rec)
+        except Exception:
+            pass
+        emit("HOLOIO_USERLAND_GRAPH", rec)
+        return rec
 
     def boot(self) -> dict:
         hw = self.hw
@@ -495,6 +746,8 @@ class UserlandAgent:
             "arch": hw["arch"],
             "kernel": hw["kernel"],
             "llama_bin": LLAMA_BIN,
+            "gpu_backend": gpu_backend_name(),
+            "gpus": hw.get("gpus"),
             "default_tools": len(self.default_tools),
             "invented_tools": len(self.known_invented),
         }
@@ -589,8 +842,18 @@ class UserlandAgent:
 
     def main(self) -> int:
         print("HOLOIO USERLAND v0.2.0 :: Qubes + Omarchy userland for HoloIO", flush=True)
-        print(f"ready user=ai uid={os.getuid()} workspace={WORKSPACE} network=offline", flush=True)
+        print(f"ready user=ai uid={os.getuid()} workspace={WORKSPACE} network={'online' if self.hw.get('online') else 'offline'}", flush=True)
         self.boot()
+        if not ONESHOT:
+            try:
+                self.seller = start_seller_server(self)
+            except Exception:
+                self.seller = None
+        if self.hw.get("online"):
+            try:
+                self.graph_advance()
+            except Exception:
+                pass
         boot_task = ""
         if BOOT_TASK_PATH.exists():
             boot_task = BOOT_TASK_PATH.read_text().strip()

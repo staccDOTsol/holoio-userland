@@ -1,0 +1,61 @@
+{
+  "schema": "holoio/userland-gpu-vulkan-initramfs-uat/1",
+  "time_unix": 1797549336,
+  "kernel": "7.3.9-0-lts",
+  "kernel_sha256": "f2be9a4c8c514f17050e9b7c92ba49f649cc9f747bf00891e2c9ff8778f36b50",
+  "initramfs_sha256": "5fb88bc66525ba7cb159dfe942cc4e7fcb8b7d6f04a1e97131951460f51a0c45",
+  "sizes": {
+    "vmlinuz-gpu": 15377920,
+    "initramfs-holoio-gpu.cpio.gz": 921779157
+  },
+  "contents": [
+    "linux-lts 7.3.9-0-lts + amdgpu.ko + mt7925e",
+    "linux-firmware-amdgpu (gfx1151 gc_11_5_* firmware)",
+    "linux-firmware-mediatek mt7925 firmware",
+    "mesa-vulkan-ati 26.3.2 RADV + vulkan-loader",
+    "llama.cpp-libs/llama-completion (Vulkan GPU acceleration) + libggml-vulkan",
+    "wpa_supplicant + baked local BELL748 Wi-Fi config",
+    "HoloIO agent graph compute buy/sell + seller server + bwrap /dev/dri binds",
+    "installer verbose GRUB console=tty0 loglevel=7 + local /holoio source fallback + dual EFI path"
+  ],
+  "qemu_oneshot": {
+    "engine": "qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 6144 -smp 4 -kernel vmlinuz-gpu -initrd initramfs-holoio-gpu.cpio.gz -append \"console=ttyS0 holoio.oneshot=1\"",
+    "rc": 0,
+    "banner": {
+      "abliterated": true,
+      "kernel": "7.3.9-0-lts",
+      "gpu_backend": "cpu",
+      "gpus": [],
+      "sandbox": "bwrap",
+      "default_tools": 13,
+      "model": "HoloIO Qwen3.5-0.8B abliterated v3",
+      "model_sha256": "98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b"
+    },
+    "turn_output_nonempty": true,
+    "boot_cairn_valid": true,
+    "ready": true,
+    "exit_rc": 0
+  },
+  "qemu_ovmf_grub_install": {
+    "artifact_hash_installed_cb1818": "cb1818573dafb39897f547f407b90e73005093a2d57144443e28ece0dfd6d107",
+    "rc": 0,
+    "install_ok": true,
+    "install_exit_rc": 0,
+    "powerdown": true,
+    "note": "GRUB standalone on FAT32 loaded 921MB initrd via search --file; installer local /holoio source fallback copied kernel/initramfs to /tmp, wiped target, installed dual EFI path"
+  },
+  "real_hardware": {
+    "device": "ASUS ROG Flow Z13 GZ302EA, Ryzen AI MAX+ 395, Radeon 8060S gfx1151",
+    "status": "user reports installed HoloIO boots and autonomous agent loop is visible on screen; actual Vulkan vs CPU backend used on hardware not yet measured",
+    "honest_limit": "GPU Vulkan inference on real hardware not yet benchmarked/proven; installed image was pre-graph-build cb1818"
+  },
+  "checks": {
+    "vulkan_kernel_firmware_built": true,
+    "qemu_oneshot_pass": true,
+    "qemu_ovmf_grub_install_pass": true,
+    "real_hardware_boots_holoio_agent_user_reported": true,
+    "real_hardware_vulkan_inference_measured": false
+  },
+  "all_checks_true": false,
+  "honest_status": "GPU-enabled initramfs built and QEMU-validated; real hardware GPU backend validation still pending"
+}
