@@ -142,7 +142,7 @@ menuentry "HoloIO Userland" {
         run([
             "grub-mkstandalone", "-O", "x86_64-efi",
             "-o", str(esp_mp / "EFI" / "BOOT" / "BOOTX64.EFI"),
-            "--modules=part_gpt part_msdos fat search search_fs_file search_label normal linux initrd configfile echo",
+            "--modules=part_gpt part_msdos fat search search_fs_file search_label normal linux configfile echo",
             f"boot/grub/grub.cfg={esp_mp / 'boot' / 'grub' / 'grub.cfg'}",
         ])
         # Also copy a fallback grub.cfg at ESP root and kernel/initrd hashes.
