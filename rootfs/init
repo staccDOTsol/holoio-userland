@@ -11,6 +11,7 @@ mountpoint -q /tmp 2>/dev/null || mount -t tmpfs tmpfs /tmp 2>/dev/null || true
 mount --make-rprivate / 2>/dev/null || true
 
 mkdir -p /var/lib/holoio /home/ai/workspace /tmp /run /run/holoio
+chown 1002:1002 /run/holoio 2>/dev/null || chmod 777 /run/holoio 2>/dev/null || true
 mkdir -p /dev /proc /sys /dev/pts 2>/dev/null || true
 mkdir -p /home/ai/.toolhome /home/aitools
 chown -R 1000:1000 /var/lib/holoio /home/ai 2>/dev/null || true
