@@ -203,6 +203,8 @@ def clean_completion(text: str, prompt: str) -> str:
     out = text.replace("\r\n", "\n")
     if out.startswith(prompt):
         out = out[len(prompt):]
+    out = re.sub(r"<think>.*?</think>", "", out, flags=re.S)
+    out = out.replace("[end of text]", "")
     out = out.strip()
     # Some chat templates append a trailing end token.
     for marker in ("<|im_end|>", "<|endoftext|>"):
@@ -223,7 +225,6 @@ def run_completion(prompt: str, max_new: int = MAX_NEW) -> str:
         "-t", str(THREADS),
         "--no-display-prompt",
         "--simple-io",
-        "--log-disable",
         "-no-cnv",
         "--no-warmup",
     ]

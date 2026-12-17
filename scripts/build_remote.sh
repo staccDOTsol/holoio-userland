@@ -26,11 +26,15 @@ mkdir -p "$ALPINE/src/llama.cpp"
 if [ ! -d "$B/llama.cpp/.git" ]; then
   git clone --depth 1 -q https://github.com/ggml-org/llama.cpp.git "$B/llama.cpp"
 fi
-rm -rf "$ALPINE/src/llama.cpp"
-mkdir -p "$ALPINE/src/llama.cpp"
-tar -C "$B/llama.cpp" --exclude=build --exclude=.git -cf - . | tar -C "$ALPINE/src/llama.cpp" -xf -
-echo "== building llama-completion inside Alpine (musl)"
-chroot "$ALPINE" /bin/sh -c 'cd /src/llama.cpp && cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON && cmake --build build --target llama-completion -j8' > "$OUT/llama_chroot_build.log" 2>&1 || { tail -40 "$OUT/llama_chroot_build.log"; exit 1; }
+if [ ! -x "$ALPINE/src/llama.cpp/build/bin/llama-completion" ]; then
+  rm -rf "$ALPINE/src/llama.cpp"
+  mkdir -p "$ALPINE/src/llama.cpp"
+  tar -C "$B/llama.cpp" --exclude=build --exclude=.git -cf - . | tar -C "$ALPINE/src/llama.cpp" -xf -
+  echo "== building llama-completion inside Alpine (musl)"
+  chroot "$ALPINE" /bin/sh -c 'cd /src/llama.cpp && cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON && cmake --build build --target llama-completion -j8' > "$OUT/llama_chroot_build.log" 2>&1 || { tail -40 "$OUT/llama_chroot_build.log"; exit 1; }
+else
+  echo "== reusing built llama-completion inside Alpine chroot"
+fi
 ls -lh "$ALPINE/src/llama.cpp/build/bin/llama-completion"
 
 echo "== assembling rootfs"
