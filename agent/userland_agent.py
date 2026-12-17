@@ -492,7 +492,7 @@ class UserlandAgent:
                 window = float(os.environ.get("HOLOIO_HUMAN_WINDOW_S", "10"))
             except Exception:
                 window = 10.0
-            print(f"HOLOIO_USERLAND_HUMAN_WINDOW seconds={window:g} press Enter or type to steer; otherwise autonomous", flush=True)
+            print(f"HOLOIO_USERLAND_HUMAN_WINDOW seconds={window:g} option=human-enter press Enter or type to steer; otherwise autonomous", flush=True)
             if window > 0:
                 try:
                     r, _, _ = select.select([sys.stdin], [], [], window)
