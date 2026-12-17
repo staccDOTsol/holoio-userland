@@ -68,5 +68,5 @@ echo "direct_rc=$RC"
 grep -aE "HOLOIO_USERLAND_(BANNER|READY|EXIT|ERROR)" "$LOG" | head -6 | cut -c1-300 || true
 if ! grep -aq "HOLOIO_USERLAND_READY" "$LOG"; then echo "variant $BASE_ID did not reach READY"; exit 1; fi
 (cd "$OUT" && sha256sum "$(basename "$ISO")" "$(basename "$INITRAMFS")" "$MODEL" "${BASE_ID}-model.json" > "SHA256SUMS-${BASE_ID}")
-cat "SHA256SUMS-${BASE_ID}"
+cat "$OUT/SHA256SUMS-${BASE_ID}"
 echo "VARIANT_DONE $BASE_ID $ISO"
