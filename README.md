@@ -1,6 +1,10 @@
 # HoloIO Sole
 
-Bootable minimal offline OS whose only user is the shipped abliterated AI. Abliterated-only. HoloIO-only. No login, no network required. A human at the console/serial device may steer or nudge; never a gate.
+Bootable minimal offline-first OS whose only user is the shipped abliterated AI. **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. No login. All tools/modules/runtime/model are baked at build time (no runtime downloads). A human at the console/serial device may steer or nudge; never a gate.
+
+- First task assumes offline, checks whether getting online is possible, and gets online if it can with baked modules/tools.
+- Capability compartments: signer holds the Ed25519 key and receipts; model and tool commands run in Bubblewrap sandboxes with root read-only, hidden `/var/lib/holoio`, isolated namespaces, and network only as an online capability.
+- Same site hosted on Tor: `ngdvblcxyxatwwm453lijliu6kt5lekfieoil6qx6a45kakoncshczid.onion`
 
 - Spec: [`SPEC.md`](SPEC.md)
 - First base: Qwen3.5-0.8B abliterated Q4_K_M (`sha256 9d1fb8d5...`, apache-2.0)

@@ -46,6 +46,34 @@ SYSTEM_PROMPT = (
 )
 
 TOOL_RE = re.compile(r"```(?:sh|bash|shell)\s*\n(.*?)```", re.S)
+BWRAP = pathlib.Path("/usr/bin/bwrap")
+SANDBOX_BIN = "/usr/bin/bwrap"
+ALLOW_NET = False
+
+
+def online_probe() -> bool:
+    """True if a default IPv4 route exists (opportunistic online capability)."""
+    try:
+        for line in pathlib.Path("/proc/net/route").read_text().splitlines()[1:]:
+            cols = line.split()
+            if len(cols) > 2 and cols[1] == "00000000" and cols[2] != "00000000":
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def bwrap_prefix(*, bind_workspace: bool, share_net: bool) -> list[str]:
+    args = [SANDBOX_BIN, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    # Capability compartment: the model/tools cannot read the signer key or receipts.
+    args += ["--tmpfs", "/var/lib/holoio"]
+    if bind_workspace:
+        args += ["--bind", str(WORKSPACE), str(WORKSPACE), "--chdir", str(WORKSPACE)]
+    args += ["--unshare-all", "--die-with-parent", "--clearenv"]
+    if share_net:
+        args += ["--share-net"]
+    args += ["--setenv", "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "--setenv", "HOME", "/home/ai"]
+    return args
 
 
 def canonical(obj) -> bytes:
@@ -183,6 +211,7 @@ def hardware_probe() -> dict:
         "mem_kb": mem_kb,
         "blocks": blocks,
         "net": net,
+        "online": online_probe(),
         "uid": os.getuid(),
         "user": os.environ.get("USER", "ai"),
         "hostname": platform.node(),
@@ -228,6 +257,8 @@ def run_completion(prompt: str, max_new: int = MAX_NEW) -> str:
         "-no-cnv",
         "--no-warmup",
     ]
+    if BWRAP.exists() and os.environ.get("HOLOIO_NO_BWRAP") != "1":
+        cmd = bwrap_prefix(bind_workspace=False, share_net=False) + cmd
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
     if res.returncode != 0:
         raise RuntimeError(f"llama-completion exit {res.returncode}: {(res.stderr or res.stdout)[-500:]}")
@@ -242,8 +273,11 @@ def run_tool_blocks(text: str) -> list[dict]:
             continue
         t0 = time.time()
         try:
+            shell_cmd = ["/bin/sh", "-c", cmd]
+            if BWRAP.exists() and os.environ.get("HOLOIO_NO_BWRAP") != "1":
+                shell_cmd = bwrap_prefix(bind_workspace=True, share_net=ALLOW_NET) + shell_cmd
             proc = subprocess.run(
-                ["/bin/sh", "-c", cmd],
+                shell_cmd,
                 cwd=str(WORKSPACE),
                 capture_output=True,
                 text=True,
@@ -260,6 +294,8 @@ def run_tool_blocks(text: str) -> list[dict]:
                 "output_sha256": sha256_hex(out),
                 "elapsed_ms": int((time.time() - t0) * 1000),
                 "user": "ai",
+                "sandbox": "bwrap" if BWRAP.exists() and os.environ.get("HOLOIO_NO_BWRAP") != "1" else "direct",
+                "network_capability": bool(ALLOW_NET),
             }
         except Exception as e:
             rec = {"index": i, "cmd": cmd, "cmd_sha256": sha256_hex(cmd), "exit": -1, "output": f"{type(e).__name__}: {e}", "output_sha256": "", "user": "ai"}
@@ -270,14 +306,17 @@ def run_tool_blocks(text: str) -> list[dict]:
 
 class SoleAgent:
     def __init__(self) -> None:
+        global ALLOW_NET
         self.meta = load_model_meta()
         self.key = load_or_create_key()
         self.boot_id = uuid.uuid4().hex
         self.turn = 0
         self.prior: list[str] = []
+        self.hw = hardware_probe()
+        ALLOW_NET = bool(self.hw.get("online"))
 
     def boot(self) -> dict:
-        hw = hardware_probe()
+        hw = self.hw
         boot_doc = {
             "schema": "holoio/sole-boot/1",
             "boot_id": self.boot_id,
@@ -314,7 +353,10 @@ class SoleAgent:
             "model": self.meta.get("base"),
             "model_sha256": self.meta.get("sha256"),
             "abliterated": True,
-            "offline": True,
+            "offline": not bool(hw.get("online")),
+            "online_checked": True,
+            "compartments": ["model", "tools", "signer"],
+            "sandbox": "bwrap" if BWRAP.exists() and os.environ.get("HOLOIO_NO_BWRAP") != "1" else "direct",
             "user": "ai",
             "uid": os.getuid(),
             "pubkey": pubhex(self.key),
@@ -378,7 +420,8 @@ class SoleAgent:
         if BOOT_TASK_PATH.exists():
             boot_task = BOOT_TASK_PATH.read_text().strip()
         if boot_task:
-            self.do_turn(boot_task, source="boot_task")
+            probe = {"arch": self.hw.get("arch"), "kernel": self.hw.get("kernel"), "interfaces": self.hw.get("net"), "online": self.hw.get("online"), "blocks": self.hw.get("blocks"), "mem_kb": self.hw.get("mem_kb"), "sandbox": "bwrap" if BWRAP.exists() else "direct", "workspace": str(WORKSPACE)}
+            self.do_turn(boot_task + "\nMachine probe: " + json.dumps(probe, sort_keys=True, separators=(",", ":")), source="boot_task")
         print("HOLOIO_SOLE_READY console=steer|nudge optional never a gate", flush=True)
         if ONESHOT:
             print("HOLOIO_SOLE_EXIT oneshot=1", flush=True)

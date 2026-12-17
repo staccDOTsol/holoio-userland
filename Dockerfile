@@ -32,7 +32,7 @@ ARG SOURCE_REVISION=c6e6487a2beee3a7aac559528a20fa88dbc8aa2e
 ARG LICENSE=apache-2.0
 ARG ABLITERATED=true
 RUN if [ "$ABLITERATED" != "true" ]; then echo "abliterated-only gate: refusing non-abliterated model"; exit 1; fi
-RUN apk add --no-cache python3 py3-cryptography busybox su-exec libstdc++ libgcc libgomp
+RUN apk add --no-cache python3 py3-cryptography busybox su-exec libstdc++ libgcc libgomp bubblewrap iproute2 dhcpcd kmod ethtool pciutils usbutils ca-certificates linux-virt
 RUN mkdir -p /models /etc/holoio /usr/local/bin /var/lib/holoio /home/ai/workspace /tmp /run /dev /proc /sys
 COPY --from=llama-builder /src/llama.cpp/build/bin/llama-completion /usr/local/bin/llama-completion
 COPY --from=model /models/model.gguf /models/model.gguf
@@ -44,7 +44,7 @@ COPY etc/group /etc/group
 COPY etc/shadow /etc/shadow
 RUN chmod 755 /init /usr/local/bin/sole_agent.py /usr/local/bin/llama-completion \
  && chmod 600 /etc/shadow \
- && rm -f /sbin/getty /bin/login /etc/securetty \
+ && rm -rf /boot && rm -f /sbin/getty /bin/login /etc/securetty \
  && chown -R 1000:1000 /home/ai /var/lib/holoio \
  && chmod 700 /var/lib/holoio \
  && printf '%s\n' \
@@ -62,7 +62,7 @@ RUN chmod 755 /init /usr/local/bin/sole_agent.py /usr/local/bin/llama-completion
  '  "license": "'"${LICENSE}"'",' \
  '  "model_path": "/models/model.gguf"' \
  '}' > /etc/holoio/model.json
-ENTRYPOINT ["/init"]
+FROM rootfs AS export
 
-FROM scratch AS export
-COPY --from=rootfs / /
+FROM rootfs AS image
+ENTRYPOINT ["/init"]

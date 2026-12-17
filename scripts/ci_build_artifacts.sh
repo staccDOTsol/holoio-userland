@@ -45,7 +45,7 @@ set timeout=0
 set default=0
 set timeout_style=hidden
 menuentry "HoloIO Sole" {
-  linux /boot/vmlinuz-virt console=${CONSOLE} console=tty0 quiet
+  linux /boot/vmlinuz-virt console=tty0 console=${CONSOLE} quiet
   initrd /boot/initramfs.cpio.gz
 }
 EOF

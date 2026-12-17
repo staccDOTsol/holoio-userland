@@ -21,7 +21,7 @@ echo "$MODEL_SHA  $MODEL_FILE" | sha256sum -c -
 echo "== preparing Alpine chroot build tools"
 [ -e "$ALPINE/dev/null" ] || mknod -m 666 "$ALPINE/dev/null" c 1 3
 cp /etc/resolv.conf "$ALPINE/etc/resolv.conf"
-chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers >/tmp/holoio-sole-chroot-apk.log 2>&1
+chroot "$ALPINE" /sbin/apk add --no-cache build-base cmake linux-headers bubblewrap iproute2 dhcpcd kmod ethtool pciutils usbutils ca-certificates >/tmp/holoio-sole-chroot-apk.log 2>&1
 mkdir -p "$ALPINE/src/llama.cpp"
 if [ ! -d "$B/llama.cpp/.git" ]; then
   git clone --depth 1 -q https://github.com/ggml-org/llama.cpp.git "$B/llama.cpp"
@@ -41,11 +41,12 @@ echo "== assembling rootfs"
 mkdir -p "$OUT"
 rm -rf "$ROOTFS"
 cp -a "$ALPINE" "$ROOTFS"
-rm -rf "$ROOTFS/src" "$ROOTFS/boot" "$ROOTFS/lib/modules" "$ROOTFS/var/cache/apk"/* "$ROOTFS/tmp"/* "$ROOTFS/root/.cache" 2>/dev/null || true
+rm -rf "$ROOTFS/src" "$ROOTFS/boot" "$ROOTFS/var/cache/apk"/* "$ROOTFS/tmp"/* "$ROOTFS/root/.cache" 2>/dev/null || true
 # prune build tools, keep runtime libs the binary needs
 cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
 chroot "$ROOTFS" /sbin/apk del --no-cache build-base cmake linux-headers 2>/dev/null >/dev/null || true
 chroot "$ROOTFS" /sbin/apk add --no-cache libstdc++ libgcc libgomp >/dev/null 2>&1 || true
+chroot "$ROOTFS" /sbin/depmod -a >/dev/null 2>&1 || true
 rm -rf "$ROOTFS/var/cache/apk"/* "$ROOTFS/tmp"/* 2>/dev/null || true
 mkdir -p "$ROOTFS/models" "$ROOTFS/etc/holoio" "$ROOTFS/usr/local/bin" "$ROOTFS/var/lib/holoio" "$ROOTFS/home/ai/workspace" "$ROOTFS/tmp" "$ROOTFS/run" "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys"
 install -m 755 "$ALPINE/src/llama.cpp/build/bin/llama-completion" "$ROOTFS/usr/local/bin/llama-completion"
@@ -98,7 +99,7 @@ set timeout=0
 set default=0
 set timeout_style=hidden
 menuentry "HoloIO Sole" {
-  linux /boot/vmlinuz-virt console=ttyS0 console=tty0 quiet
+  linux /boot/vmlinuz-virt console=tty0 console=ttyS0 quiet
   initrd /boot/initramfs.cpio.gz
 }
 EOF

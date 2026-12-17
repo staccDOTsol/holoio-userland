@@ -8,9 +8,25 @@ mountpoint -q /sys 2>/dev/null || mount -t sysfs sysfs /sys 2>/dev/null || true
 mountpoint -q /dev 2>/dev/null || mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
 mountpoint -q /tmp 2>/dev/null || mount -t tmpfs tmpfs /tmp 2>/dev/null || true
 
-mkdir -p /var/lib/holoio /home/ai/workspace /tmp /run
+mkdir -p /var/lib/holoio /home/ai/workspace /tmp /run /run/holoio
+mkdir -p /dev /proc /sys /dev/pts 2>/dev/null || true
 chown -R 1000:1000 /var/lib/holoio /home/ai 2>/dev/null || true
 chmod 700 /var/lib/holoio 2>/dev/null || true
+
+# Opportunistic online capability: offline is assumed, but if hardware exists, try to get online
+# with baked tools/modules. No runtime downloads. No operator/login.
+for m in virtio_net e1000 e1000e 8139cp 8139too r8169 igb ixgbe; do
+  modprobe "$m" >/dev/null 2>&1 || true
+done
+if command -v dhcpcd >/dev/null 2>&1; then
+  for iface in /sys/class/net/*; do
+    [ -e "$iface" ] || continue
+    name="${iface##*/}"
+    [ "$name" = "lo" ] && continue
+    ip link set "$name" up >/dev/null 2>&1 || true
+    timeout 5 dhcpcd -1 -t 3 -w "$name" >/dev/null 2>&1 || true
+  done
+fi
 
 # Optional oneshot for E2E: kernel cmdline holoio.oneshot=1 or env HOLOIO_ONESHOT=1.
 if grep -q 'holoio.oneshot=1' /proc/cmdline 2>/dev/null; then

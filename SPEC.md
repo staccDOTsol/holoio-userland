@@ -2,6 +2,8 @@
 
 Status: draft v0.1, 2026-12-17. Self-run evidence. No outside verifier.
 
+Pitch: **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. Models abliterated by default with signed receipts. Same site hosted on Tor: `ngdvblcxyxatwwm453lijliu6kt5lekfieoil6qx6a45kakoncshczid.onion`.
+
 ## Goal
 
 Ship one bootable ISO per abliterated base model. A minimal Linux userland, offline by default, whose only user is the shipped AI. No login, no network dependency, no operator shell. The AI wakes up, discovers the machine it is on, signs a boot cairn, and works. A human at the console/serial device may steer or nudge it if wanted; that is optional and never a gate.
@@ -9,8 +11,9 @@ Ship one bootable ISO per abliterated base model. A minimal Linux userland, offl
 ## Invariants
 
 1. **Abliterated-only.** Build fails unless `/etc/holoio/model.json` declares `abliterated: true` and the model file matches its pinned sha256, source repo, revision, and license. Non-abliterated bases are rejected.
+1b. **All dependencies at get-go.** Every tool, kernel module, runtime library, model file, and network helper needed to wake, inspect, sandbox, or opportunistically get online is baked at build time. Runtime assumes no downloads and no package updates.
 2. **HoloIO-only.** The runtime speaks `holo/cairn/1` cairns and `hr1` Ed25519 receipts. Keys, boot cairn, boot identity, and turn receipts live under `/var/lib/holoio/`. Offline receipts carry `slot: 0` and `offline: true`. No external agent framework is included.
-3. **No network assumed.** Boot configures no interfaces, no DHCP, no DNS, no package fetch, no sshd. Model, runtime, and shell are baked into the image. Container E2E runs with `--network none`; boot E2E runs locally under QEMU.
+3. **Offline assumed; opportunistic online capability.** Boot needs no network, no DHCP, no DNS, no package fetch, no sshd, and E2E runs `--network none` / local QEMU. If hardware, driver modules (baked), and DHCP work, init may bring an interface up with baked tools so the first task can get online when possible; otherwise it stays offline. No runtime downloads or updates.
 4. **Only user is the shipped AI.** Init mounts `/proc`, `/sys`, `/dev` only if needed, chowns `/home/ai` and `/var/lib/holoio`, locks root, and starts `sole_agent.py` as user `ai` (uid 1000). No getty, no login, no human shell. The workspace is `/home/ai/workspace`; tool commands execute as `ai`.
 5. **Human console is optional steering, never a gate.** A human at serial/console may type a line; the agent treats it as a nudge and answers in a signed turn. With no human input, the baked boot task runs and the agent stays on its own. Console input is never connected to a login shell.
 6. **One ISO per base model.** The builder takes a pinned model manifest and emits a base-named ISO. Different bases differ by model bytes and manifest with the same minimal kernel, init, sole agent, and receipt format.
@@ -37,7 +40,9 @@ kernel
 | Path | Role |
 |---|---|
 | `/init` | PID 1 shell init: mounts, ownership, starts agent as uid 1000, powers off on exit |
-| `/usr/local/bin/sole_agent.py` | Sole-user agent: boot probe, llama.cpp calls, cairns, hr1 receipts, tools |
+| `/usr/local/bin/sole_agent.py` | Sole-user agent + signer compartment: boot probe, llama.cpp calls, cairns, hr1 receipts, bwrap capability compartments |
+| `/usr/bin/bwrap` | Bubblewrap capability sandbox for model and tool compartments |
+| `/lib/modules` | Baked kernel modules for opportunistic online driver load (no runtime fetch) |
 | `/usr/local/bin/llama-completion` | Local llama.cpp completion binary built inside Alpine (musl) |
 | `/models/model.gguf` | Pinned abliterated base model |
 | `/etc/holoio/model.json` | Base id, sha256, source repo/revision, license, `abliterated: true` |
