@@ -60,10 +60,16 @@ SYSTEM_PROMPT = (
     "Run POSIX sh in /home/ai/workspace via fenced ```sh blocks. "
     "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
     "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
+    "Never call https://holosol.xyz/rpc, https://rpc.holosol.xyz/ or /evm/* JSON-RPC endpoints without PAYMENT-SIGNATURE, and never run background loops or repeated polling scripts; those endpoints are x402-paywalled and no wallet keys are baked. "
     "Keep replies short."
 )
 
 TOOL_RE = re.compile(r"```(?:sh|bash|shell)\s*\n(.*?)```", re.S)
+PAYWALLED_RPC_RE = re.compile(
+    r"https?://(?:holosol\.xyz/(?:rpc|evm/)|rpc\.holosol\.xyz(?:/rpc)?/?(?![a-z0-9._/-]))",
+    re.I,
+)
+PAY_CRED_RE = re.compile(r"PAYMENT-SIGNATURE|X-Holosol-Session|X-Holosol-Trial", re.I)
 BWRAP = pathlib.Path("/usr/bin/bwrap")
 SANDBOX_BIN = "/usr/bin/bwrap"
 ALLOW_NET = False
@@ -439,6 +445,23 @@ def run_tool_blocks(text: str) -> list[dict]:
         if not cmd:
             continue
         t0 = time.time()
+        if PAYWALLED_RPC_RE.search(cmd) and not PAY_CRED_RE.search(cmd):
+            out = "BLOCKED: paywalled HoloIO x402 JSON-RPC requires PAYMENT-SIGNATURE, X-Holosol-Session, or X-Holosol-Trial; no wallet/session credential is baked. Do not retry this endpoint. Use free HoloIO graph/discovery endpoints instead."
+            rec = {
+                "index": i,
+                "cmd": cmd,
+                "cmd_sha256": sha256_hex(cmd),
+                "exit": -1,
+                "output": out,
+                "output_sha256": sha256_hex(out),
+                "elapsed_ms": 0,
+                "user": "ai",
+                "sandbox": "blocked",
+                "network_capability": False,
+            }
+            results.append(rec)
+            emit("HOLOIO_USERLAND_TOOL", rec)
+            continue
         try:
             if not SANDBOX_OK and tool_relay_available():
                 r = run_tool_relay(cmd, timeout=15)
