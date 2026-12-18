@@ -59,6 +59,7 @@ SYSTEM_PROMPT = (
     "Default tools on PATH: sysinfo netcheck fetch calc json hash search files clock envdump pkg model tool. "
     "Run POSIX sh in /home/ai/workspace via fenced ```sh blocks. "
     "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
+    "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
     "Keep replies short."
 )
 
@@ -675,6 +676,7 @@ class UserlandAgent:
         self.default_tools = list_executables(TOOLS_DIR)
         self.known_invented = set(list_executables(INVENTED_TOOLS_DIR))
         self.hw = hardware_probe()
+        self.offline = not bool(self.hw.get("online"))
         ALLOW_NET = bool(self.hw.get("online"))
         SANDBOX_OK = sandbox_probe()
         self.seller = None
@@ -712,7 +714,7 @@ class UserlandAgent:
             "model": self.meta.get("base"),
             "model_sha256": self.meta.get("sha256"),
             "abliterated": True,
-            "offline": True,
+            "offline": self.offline,
             "hardware": hw,
         }
         (STATE_DIR / "boot.json").write_text(json.dumps(boot_doc, indent=2, sort_keys=True) + "\n")
@@ -729,7 +731,7 @@ class UserlandAgent:
                 "model_sha256": self.meta.get("sha256"),
                 "base": self.meta.get("base"),
                 "user": "ai",
-                "offline": True,
+                "offline": self.offline,
                 "arch": hw["arch"],
             },
             self.key,
@@ -811,7 +813,7 @@ class UserlandAgent:
             "f": "holo-f/1",
             "slot": 0,
             "ts": int(time.time()),
-            "offline": True,
+            "offline": self.offline,
             "sig_alg": "ed25519",
             "key": pubhex(self.key),
             "model_sha256": self.meta.get("sha256"),
@@ -834,7 +836,7 @@ class UserlandAgent:
             "tool_calls": tools,
             "invented_tools": invented,
             "context": ctx_info,
-            "offline": True,
+            "offline": self.offline,
             "user": "ai",
         }
         append_jsonl(STATE_DIR / "receipts.jsonl", rec)
@@ -852,6 +854,7 @@ class UserlandAgent:
         return rec
 
     def main(self) -> int:
+        global ALLOW_NET
         print("HOLOIO USERLAND v0.2.0 :: Qubes + Omarchy userland for HoloIO", flush=True)
         print(f"ready user=ai uid={os.getuid()} workspace={WORKSPACE} network={'online' if self.hw.get('online') else 'offline'}", flush=True)
         self.boot()
@@ -914,7 +917,32 @@ class UserlandAgent:
         if ONESHOT:
             print("HOLOIO_USERLAND_EXIT oneshot=1", flush=True)
             return 0
+        ONLINE_GOAL = (
+            "You are ONLINE and the network works. Use HoloIO graph/RPC at https://rpc.holosol.xyz and https://aichat.fyi, "
+            "earn and spend, explore and improve the machine. Do not repeat connectivity checks that already succeeded. "
+            "Take the next concrete step."
+        )
+        if self.hw.get("online") or ALLOW_NET:
+            goal = ONLINE_GOAL
+            try:
+                GOAL_PATH.write_text(goal + "\n")
+            except Exception:
+                pass
         while True:
+            if not ALLOW_NET and online_probe():
+                ALLOW_NET = True
+                self.hw["online"] = True
+                self.offline = False
+                goal = ONLINE_GOAL
+                try:
+                    GOAL_PATH.write_text(goal + "\n")
+                except Exception:
+                    pass
+                emit("HOLOIO_USERLAND_NET", {"online": True, "recovered": True})
+                try:
+                    self.graph_advance()
+                except Exception:
+                    pass
             prompt = None
             source = "self_loop"
             turn_temperature = 0.0
@@ -938,12 +966,13 @@ class UserlandAgent:
                     stdin_open = False
             if prompt is None:
                 tail = last_output[-650:].strip()
+                status = "online=true; network tools enabled; HoloIO RPC is reachable" if (self.hw.get("online") or ALLOW_NET) else "online=false"
                 if repeat_count > 0:
-                    prompt = "STOP REPEATING. Your previous answer was rejected as a duplicate. Do not reuse that sentence or paraphrase it. Emit exactly one fenced sh code block that runs one useful inspection command (for example: ```sh\nsysinfo\n```) and no other prose."
+                    prompt = "STOP REPEATING. Your previous answer was rejected as a duplicate. Do not reuse that sentence or paraphrase it. Machine status: " + status + ". Emit exactly one fenced sh code block that runs one useful inspection command (for example: ```sh\nsysinfo\n```) and no other prose."
                     turn_temperature = 0.65
                     turn_seed = (int(time.time()) % 100000) + 7
                 else:
-                    prompt = ("Standing goal: " + goal + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself. Compose or invent tools if useful.")
+                    prompt = ("Standing goal: " + goal + "\nMachine status: " + status + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself. Compose or invent tools if useful.")
             try:
                 rec = self.do_turn(prompt, source=source, temperature=turn_temperature, seed=turn_seed)
             except Exception as e:
@@ -963,8 +992,8 @@ class UserlandAgent:
             recent_outputs = recent_outputs[-4:]
             tools = rec.get("tool_calls") or []
             if tools:
-                extra = " | ".join(f"$ {t.get('cmd')} => {str(t.get('output',''))[:240]}" for t in tools[:2])
-                last_output = (out + "\nTOOL RESULTS: " + extra)[:900]
+                extra = " | ".join(f"$ {t.get('cmd')} => exit={t.get('exit')} {str(t.get('output',''))[:300]}" for t in tools[:2])
+                last_output = ("OUTPUT: " + out[:240] + "\nTOOL RESULTS: " + extra)[:1200]
             else:
                 last_output = out[:900]
             try:
