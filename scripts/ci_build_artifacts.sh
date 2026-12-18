@@ -23,6 +23,7 @@ esac
 TAG="holoio-userland:${BASE_ID}"
 ARGS=(--build-arg "BASE_ID=${BASE_ID}" --build-arg "BASE_NAME=${BASE_NAME}" --build-arg "MODEL_URL=${MODEL_URL}" --build-arg "MODEL_SHA256=${MODEL_SHA256}" --build-arg "MODEL_SIZE=${MODEL_SIZE}" --build-arg "QUANT=${QUANT}" --build-arg "SOURCE_REPO=${SOURCE_REPO}" --build-arg "SOURCE_REVISION=${SOURCE_REVISION}" --build-arg "LICENSE=${LICENSE}" --build-arg "ABLITERATED_BY=${ABLITERATED_BY}" --build-arg "UPSTREAM_BASE=${UPSTREAM_BASE}" --build-arg "ABLITERATED=true")
 mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
 echo "== docker build $TAG ($ISO_ARCH)"
 DOCKER_BUILDKIT=1 docker build -t "$TAG" "${ARGS[@]}" . > "$OUT/docker_build.log" 2>&1 || { tail -60 "$OUT/docker_build.log"; exit 1; }
 docker tag "$TAG" holoio-userland:latest
