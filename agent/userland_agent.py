@@ -61,7 +61,7 @@ SYSTEM_PROMPT = (
     "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
     "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
     "Never call https://holosol.xyz/rpc, https://rpc.holosol.xyz/ or /evm/* JSON-RPC endpoints without PAYMENT-SIGNATURE, and never run background loops or repeated polling scripts; those endpoints are x402-paywalled and no wallet keys are baked. "
-    "PI harness protocol: each self-loop action turn is exactly one line `GOAL: <ONE VERB> <target>` plus exactly one fenced ```sh block, or `STOP: <reason>`. Never ask how/what/why questions and never use curl/search to ask questions. One verb goal, max 8 steps, stop on 404 or context compaction. "
+    "PI harness protocol: each self-loop action turn is exactly one line `GOAL: <ONE VERB> <target>` plus exactly one fenced ```sh block, or `STOP: <reason>`. Never ask how/what/why questions and never use curl/search to ask questions. One verb goal, max 8 steps; on 404/compaction/stop the round ends and a fresh goal starts automatically. Keep working 24/7. "
     "Keep replies short."
 )
 
@@ -72,7 +72,8 @@ PAYWALLED_RPC_RE = re.compile(
 )
 PAY_CRED_RE = re.compile(r"PAYMENT-SIGNATURE|X-Holosol-Session|X-Holosol-Trial", re.I)
 PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "8"))
-PI_STOP_IDLE = os.environ.get("HOLOIO_PI_STOP_IDLE", "1").strip().lower() not in ("0", "false", "no")
+PI_RESET_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_DELAY_S", "2"))
+PI_RESET_MAX_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_MAX_DELAY_S", "60"))
 PI_STATE_PATH = STATE_DIR / "pi_state.json"
 PI_COGNITION_RE = re.compile(
     r"(?:google\.[a-z.]+/search|bing\.com/search|duckduckgo\.com|search\.brave\.com|/search\?[^\n]*q=|search\?q=)"
@@ -520,7 +521,7 @@ def pi_build_prompt(goal: str | None, verb: str | None, steps: int, max_steps: i
         "```sh\n"
         "<one concrete action>\n"
         "```\n"
-        "or STOP: <one-line reason>. One action only. Never ask how/what questions or use curl/search to ask; pick one concrete claim/play/build/exit step or stop. Stop if 404 or no concrete action."
+        "or STOP: <one-line reason> (ends this round; a fresh goal starts automatically). One action only. Never ask how/what questions or use curl/search to ask; pick one concrete claim/play/build/exit step and execute it. Keep working 24/7."
     )
 
 
@@ -1053,6 +1054,7 @@ class UserlandAgent:
         pi_goal: str | None = None
         pi_verb: str | None = None
         pi_steps = 0
+        consecutive_stops = 0
 
         def pi_save(state: str, reason: str = "", detail: str = "") -> None:
             rec = {
@@ -1073,7 +1075,8 @@ class UserlandAgent:
                 pass
 
         def pi_stop(reason: str, detail: str = "") -> int | None:
-            nonlocal pi_goal, pi_verb, pi_steps, stdin_open
+            nonlocal pi_goal, pi_verb, pi_steps, last_output, consecutive_stops
+            prev_goal = pi_goal
             payload = {
                 "schema": "holoio/userland-pi/1",
                 "reason": reason,
@@ -1085,40 +1088,40 @@ class UserlandAgent:
                 "turn": self.turn,
                 "ts": int(time.time()),
             }
-            pi_save("stopped", reason, detail)
             emit("HOLOIO_USERLAND_PI_STOP", payload)
             try:
                 append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": "pi_stop", "goal": pi_goal or "", "reason": reason, "detail": detail[:300], "ts": int(time.time())})
             except Exception:
                 pass
             print(f"HOLOIO_USERLAND_PI_STOP reason={reason} goal={pi_goal or '-'} steps={pi_steps}/{PI_MAX_STEPS}", flush=True)
-            if not PI_STOP_IDLE:
-                return 0
-            # Stopping the planner must NOT power off the box: init treats rc=0 as a clean poweroff.
-            # Idle visibly with the machine up; /new resets the PI loop, /exit powers off.
-            print("HOLOIO_USERLAND_PI_IDLE staying_up=1; type /new to reset PI or /exit to poweroff", flush=True)
-            while True:
-                try:
-                    r, _, _ = select.select([sys.stdin], [], [], 1.0)
-                    if r:
-                        line = sys.stdin.readline()
-                        if line == "":
-                            stdin_open = False
-                            time.sleep(3600)
-                            continue
-                        text = line.strip()
-                        if text in ("/exit", "/quit"):
-                            print("HOLOIO_USERLAND_EXIT command", flush=True)
-                            return 0
-                        if text:
-                            pi_goal = None
-                            pi_verb = None
-                            pi_steps = 0
-                            pi_save("ready")
-                            emit("HOLOIO_USERLAND_PI_RESET", {"text": text[:200], "ts": int(time.time())})
-                            return None
-                except Exception:
-                    time.sleep(3600)
+            # 24/7 rotation: end this round, reset step budget/goal, back off briefly, then keep working.
+            pi_goal = None
+            pi_verb = None
+            pi_steps = 0
+            consecutive_stops += 1
+            delay = min(PI_RESET_MAX_DELAY_S, PI_RESET_DELAY_S * (2 ** min(max(consecutive_stops - 1, 0), 5)))
+            last_output = (
+                f"Previous PI round ended ({reason}{': ' + detail[:140] if detail else ''}). "
+                "Start a fresh round now: choose ONE concrete verb goal and one action; never ask how/what."
+            )
+            pi_save("restarting", reason, detail)
+            emit("HOLOIO_USERLAND_PI_AUTORESET", {
+                "schema": "holoio/userland-pi/1",
+                "reason": reason,
+                "previous_goal": prev_goal,
+                "delay_s": delay,
+                "consecutive_stops": consecutive_stops,
+                "ts": int(time.time()),
+            })
+            print(f"HOLOIO_USERLAND_PI_AUTORESET staying_up=1 reason={reason} next_round_in={delay:g}s consecutive_stops={consecutive_stops}", flush=True)
+            if delay > 0:
+                end = time.time() + delay
+                while True:
+                    left = end - time.time()
+                    if left <= 0:
+                        break
+                    time.sleep(min(0.5, left))
+            return None
 
         if self.hw.get("online") or ALLOW_NET:
             try:
@@ -1143,8 +1146,8 @@ class UserlandAgent:
                 continue
             prompt = None
             source = "pi_loop"
-            turn_temperature = 0.0
-            turn_seed = 1
+            turn_temperature = 0.0 if consecutive_stops == 0 else 0.5
+            turn_seed = 1 if consecutive_stops == 0 else (int(time.time()) % 100000) + 37 * consecutive_stops
             if stdin_open:
                 try:
                     r, _, _ = select.select([sys.stdin], [], [], 0)
@@ -1251,6 +1254,7 @@ class UserlandAgent:
                         continue
                 if tools:
                     pi_steps += 1
+                    consecutive_stops = 0
                     pi_save("active")
                     emit("HOLOIO_USERLAND_PI_STEP", {
                         "schema": "holoio/userland-pi/1",
