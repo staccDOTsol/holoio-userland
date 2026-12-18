@@ -66,7 +66,7 @@ SYSTEM_PROMPT = (
     "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
     "Know your OS: Alpine Linux initramfs, you run as root uid 0 with sudo alias; / is writable RAMfs (ephemeral), /home/ai/workspace on HOLOIO_DATA persists across reboot. Check sysinfo/envdump and /etc/os-release (Alpine/apk, no apt) and install/build anything you want; put persistent tools in /home/ai/workspace/tools. "
     "Never call https://holosol.xyz/rpc, https://rpc.holosol.xyz/ or /evm/* JSON-RPC endpoints without PAYMENT-SIGNATURE, and never run background loops or repeated polling scripts; those endpoints are x402-paywalled and no wallet keys are baked. "
-    "PI harness protocol: each self-loop action turn is exactly one line `GOAL: <ONE VERB> <target>` plus exactly one fenced ```sh block, or `STOP: <reason>`. Never ask how/what/why questions and never use curl/search to ask questions. One verb goal, max 8 steps; on 404/compaction/stop the round ends and a fresh goal starts automatically. Keep working 24/7. "
+    "PI harness protocol: objective is EARN (never BUILD). Each self-loop turn is exactly one line `GOAL: <VERB> <target>` plus one fenced action block, or `STOP: <reason>`. With HoloIO hint the only legal verbs are CLAIM, PLAY, or EXIT. One live call per round. Never ask how/what/why questions, never use curl/search to ask, never use sh/cat as the action. 404 on an RPC/x402 path, context compaction, or 3 consecutive stops hard-kills the loop; do not rewrite wrappers. "
     "Keep replies short."
 )
 
@@ -76,10 +76,14 @@ PAYWALLED_RPC_RE = re.compile(
     re.I,
 )
 PAY_CRED_RE = re.compile(r"PAYMENT-SIGNATURE|X-Holosol-Session|X-Holosol-Trial", re.I)
-PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "8"))
+PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "1"))
 PI_RESET_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_DELAY_S", "2"))
 PI_RESET_MAX_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_MAX_DELAY_S", "60"))
 PI_STATE_PATH = STATE_DIR / "pi_state.json"
+PI_HINT = os.environ.get("HOLOIO_PI_HINT", "holoio").strip().lower()
+PI_ALLOWED_VERBS = {"CLAIM", "PLAY", "EXIT"} if "holoio" in PI_HINT else {"EARN", "CLAIM", "PLAY", "EXIT"}
+PI_BANNED_GOAL_VERBS = {"BUILD", "HOW", "WHAT", "WHERE", "WHY", "SH", "CAT", "HELP", "TELL", "EXPLAIN", "UNDERSTAND", "THINK", "WONDER", "PLAN", "QUESTION", "ASK"}
+PI_BANNED_ACTION_RE = re.compile(r"^\s*(?:(?:sudo|env|exec)\s+)*(?:/\S*/)?(?:sh|bash|cat)(?:\s|$)", re.I)
 PI_COGNITION_RE = re.compile(
     r"(?:google\.[a-z.]+/search|bing\.com/search|duckduckgo\.com|search\.brave\.com|/search\?[^\n]*q=|search\?q=)"
     r"|(?:how(?:\+|%20| |-|_)(?:to|do|can)(?:\+|%20| |-|_)(?:i(?:\+|%20| |-|_))?earn)"
@@ -88,7 +92,7 @@ PI_COGNITION_RE = re.compile(
 )
 PI_HTTP_404_RE = re.compile(
     r"(?:HTTP(?:/\d(?:\.\d)?)?\s+404\b|\b404\s+Not\s+Found\b|returned error:\s*404\b|"
-    r"\bstatus(?:\s*code)?\s*[:=]?\s*404\b|\bcode\s*[:=]?\s*404\b|http[^\n]{0,20}\b404\b)",
+    r"\bstatus(?:\s*code)?\s*[:=]?\s*404\b|\bcode\s*[:=]?\s*404\b|http[^\n]{0,20}\b404\b|\b404\b)",
     re.I,
 )
 PI_STOP_RE = re.compile(r"(?im)^\s*(?:STOP|PI_STOP)\s*:\s*(.+?)\s*$")
@@ -639,6 +643,9 @@ def pi_parse_goal(raw: str) -> tuple[str | None, str]:
     g = re.sub(r"\s+", " ", str(raw or "")).replace("`", " ").strip(" .:-*")
     if not g:
         return None, "empty_goal"
+    low = g.lower()
+    if "how do i earn" in low or "how to earn" in low:
+        return None, "question_goal_banned"
     if pi_is_question(g):
         return None, "goal_is_question"
     words = g.split()
@@ -650,12 +657,26 @@ def pi_parse_goal(raw: str) -> tuple[str | None, str]:
         return None, "goal_missing_verb"
     if verb in ("EXIT", "STOP", "QUIT", "DONE"):
         return "EXIT", "ok"
-    if verb in ("HELP", "TELL", "EXPLAIN", "UNDERSTAND", "THINK", "WONDER", "PLAN", "QUESTION", "ASK"):
+    if verb == "BUILD":
+        return None, "build_banned"
+    if verb in ("SH", "CAT"):
+        return None, "sh_cat_action_banned"
+    if verb in PI_BANNED_GOAL_VERBS:
         return None, "goal_not_an_action"
+    if verb not in PI_ALLOWED_VERBS:
+        return None, f"verb_not_allowed:{verb}; allowed={','.join(sorted(PI_ALLOWED_VERBS))}"
     if len(words) < 2:
         return None, "goal_missing_target"
     target = " ".join(words[1:]).strip()
     return f"{verb} {target}", "ok"
+
+
+def pi_is_banned_action(cmd: str) -> bool:
+    c = str(cmd or "")
+    for seg in re.split(r"(?:&&|\|\||;|\n)", c):
+        if PI_BANNED_ACTION_RE.match(seg.strip()):
+            return True
+    return False
 
 
 def pi_is_cognition_command(cmd: str) -> bool:
@@ -675,20 +696,21 @@ def pi_is_http_404(text: str) -> bool:
 
 
 def pi_build_prompt(goal: str | None, verb: str | None, steps: int, max_steps: int, status: str, tail: str) -> str:
+    allowed = "/".join(sorted(PI_ALLOWED_VERBS))
     state = (
-        f"goal={goal} verb={verb} step={steps + 1}/{max_steps}"
+        f"objective=EARN goal={goal} verb={verb} step={steps + 1}/{max_steps}"
         if goal
-        else f"goal=none step=1/{max_steps} (choose ONE verb goal, e.g. CLAIM x, PLAY y, or EXIT)"
+        else f"objective=EARN goal=none step=1/{max_steps} (legal verbs: {allowed})"
     )
     return (
         f"PI harness state: {state}; machine={status}.\n"
         f"Last result: {(tail or '(none)')[:420]}\n"
         "Reply exactly:\n"
-        "GOAL: <ONE VERB> <target>\n"
+        "GOAL: <VERB> <target>\n"
         "```sh\n"
-        "<one concrete action>\n"
+        "<one live call / action>\n"
         "```\n"
-        "or STOP: <one-line reason> (ends this round; a fresh goal starts automatically). One action only. Never ask how/what questions or use curl/search to ask; pick one concrete claim/play/build/exit step and execute it. Keep working 24/7."
+        "or STOP: <one-line reason>. Legal GOAL verbs with HoloIO hint: CLAIM <x>, PLAY <y>, or EXIT. One live call, then stop that round. Never BUILD, never ask how/what, never use sh or cat as the action, never rewrite a wrapper. If an RPC/x402 endpoint 404s, exit immediately."
     )
 
 
@@ -701,6 +723,23 @@ def run_tool_blocks(text: str, max_blocks: int | None = None) -> list[dict]:
         if not cmd:
             continue
         t0 = time.time()
+        if pi_is_banned_action(cmd):
+            out = "BLOCKED: sh/cat is not a legal action; emit one live CLAIM/PLAY call or STOP/EXIT."
+            rec = {
+                "index": i,
+                "cmd": cmd,
+                "cmd_sha256": sha256_hex(cmd),
+                "exit": -1,
+                "output": out,
+                "output_sha256": sha256_hex(out),
+                "elapsed_ms": 0,
+                "user": "ai",
+                "sandbox": "blocked_action",
+                "network_capability": False,
+            }
+            results.append(rec)
+            emit("HOLOIO_USERLAND_TOOL", rec)
+            continue
         if pi_is_cognition_command(cmd):
             out = "BLOCKED: curl/search-as-cognition is disabled. Do not ask 'how' or search; execute one concrete action or STOP."
             rec = {
@@ -1287,12 +1326,34 @@ class UserlandAgent:
                 append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": "pi_stop", "goal": pi_goal or "", "reason": reason, "detail": detail[:300], "ts": int(time.time())})
             except Exception:
                 pass
-            print(f"HOLOIO_USERLAND_PI_STOP reason={reason} goal={pi_goal or '-'} steps={pi_steps}/{PI_MAX_STEPS}", flush=True)
-            # 24/7 rotation: end this round, reset step budget/goal, back off briefly, then keep working.
+            print(f"HOLOIO_USERLAND_PI_STOP reason={reason} goal={pi_goal or '-'} steps={pi_steps}/{PI_MAX_STEPS} detail={detail[:160]}", flush=True)
+            consecutive_stops += 1
+            fatal = reason in ("http_404", "compacted") or consecutive_stops > 2
+            if fatal:
+                kill_payload = {
+                    "schema": "holoio/userland-pi/1",
+                    "reason": reason,
+                    "goal": pi_goal,
+                    "verb": pi_verb,
+                    "steps": pi_steps,
+                    "max_steps": PI_MAX_STEPS,
+                    "consecutive_stops": consecutive_stops,
+                    "detail": detail[:300],
+                    "turn": self.turn,
+                    "ts": int(time.time()),
+                }
+                pi_save("killed", reason, detail)
+                emit("HOLOIO_USERLAND_PI_KILL", kill_payload)
+                try:
+                    append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": "pi_kill", "goal": pi_goal or "", "reason": reason, "consecutive_stops": consecutive_stops, "detail": detail[:300], "ts": int(time.time())})
+                except Exception:
+                    pass
+                print(f"HOLOIO_USERLAND_PI_KILL reason={reason} goal={pi_goal or '-'} steps={pi_steps}/{PI_MAX_STEPS} consecutive_stops={consecutive_stops} detail={detail[:160]} — loop terminated", flush=True)
+                return 1
+            # Non-fatal stop: end this round, reset step budget/goal, back off briefly, then keep working.
             pi_goal = None
             pi_verb = None
             pi_steps = 0
-            consecutive_stops += 1
             delay = min(PI_RESET_MAX_DELAY_S, PI_RESET_DELAY_S * (2 ** min(max(consecutive_stops - 1, 0), 5)))
             last_output = (
                 f"Previous PI round ended ({reason}{': ' + detail[:140] if detail else ''}). "
@@ -1434,18 +1495,23 @@ class UserlandAgent:
                     if rc is not None:
                         return rc
                     continue
+                gate: tuple[str, str] | None = None
                 for t in tools:
                     sb = str(t.get("sandbox") or "")
+                    if sb == "blocked_action":
+                        gate = ("banned_action", str(t.get("output") or "")[:200])
+                        break
                     if sb == "blocked_cognition":
-                        rc = pi_stop("curl_cognition", str(t.get("output") or "")[:200])
-                        if rc is not None:
-                            return rc
-                        continue
+                        gate = ("curl_cognition", str(t.get("output") or "")[:200])
+                        break
                     if sb == "blocked":
-                        rc = pi_stop("paywall_blocked", str(t.get("output") or "")[:200])
-                        if rc is not None:
-                            return rc
-                        continue
+                        gate = ("paywall_blocked", str(t.get("output") or "")[:200])
+                        break
+                if gate:
+                    rc = pi_stop(gate[0], gate[1])
+                    if rc is not None:
+                        return rc
+                    continue
                 if tools:
                     pi_steps += 1
                     consecutive_stops = 0
@@ -1462,13 +1528,18 @@ class UserlandAgent:
                         "ts": int(time.time()),
                     })
                     for t in tools:
-                        if pi_is_http_404(str(t.get("output") or "")):
-                            rc = pi_stop("http_404", f"step {pi_steps}: {str(t.get('cmd',''))[:120]} -> {str(t.get('output',''))[:160]}")
+                        tcmd = str(t.get("cmd") or "")
+                        tout = str(t.get("output") or "")
+                        texit = t.get("exit")
+                        if pi_is_http_404(tout) or (
+                            texit == 22 and re.search(r"\b(?:curl|wget|fetch)\b", tcmd, re.I)
+                        ):
+                            rc = pi_stop("http_404", f"step {pi_steps}: {tcmd[:120]} exit={texit} -> {tout[:160]}")
                             if rc is not None:
                                 return rc
-                            continue
+                            break
                     if pi_steps >= PI_MAX_STEPS:
-                        rc = pi_stop("max_steps", f"executed {pi_steps}/{PI_MAX_STEPS} steps")
+                        rc = pi_stop("max_steps", f"executed {pi_steps}/{PI_MAX_STEPS} live call")
                         if rc is not None:
                             return rc
                         continue
