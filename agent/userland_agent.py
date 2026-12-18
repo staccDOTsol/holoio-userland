@@ -684,7 +684,8 @@ def run_completion(prompt: str, max_new: int = MAX_NEW, temperature: float = 0.0
 
 
 def pi_is_question(text: str) -> bool:
-    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    t = re.sub(r"https?://\S+", " ", str(text or ""))
+    t = re.sub(r"\s+", " ", t).strip()
     if not t:
         return False
     if "?" in t:
