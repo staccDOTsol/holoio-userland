@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Show HoloIO Userland Solana wallet address, keyfile, and SOL/USDC balances."""
+import json
+import pathlib
+import sys
+import urllib.request
+
+ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+SOLANA_RPC = "https://api.mainnet-beta.solana.com"
+
+
+def b58(raw: bytes) -> str:
+    n = int.from_bytes(raw, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = ALPHABET[r] + out
+    return "1" * (len(raw) - len(raw.lstrip(b"\x00"))) + out
+
+
+def find_keyfile() -> tuple[pathlib.Path | None, bytes]:
+    for p in (pathlib.Path("/var/lib/holoio/wallet.json"), pathlib.Path("/etc/holoio/wallet.json")):
+        try:
+            if p.exists():
+                arr = json.loads(p.read_text())
+                if isinstance(arr, list) and len(arr) >= 64:
+                    return p, bytes(arr[32:64])
+        except Exception:
+            pass
+    kp = pathlib.Path("/var/lib/holoio/ai.key")
+    try:
+        if kp.exists():
+            seed = bytes.fromhex(kp.read_text().strip())
+            # derive pubkey via cryptography if ai.key only
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from cryptography.hazmat.primitives import serialization
+            pub = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
+                encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
+            )
+            return kp, pub
+    except Exception:
+        pass
+    return None, b""
+
+
+def rpc(method: str, params: list):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    req = urllib.request.Request(SOLANA_RPC, data=body, headers={"content-type": "application/json", "user-agent": "holoio-wallet/1"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.loads(r.read()).get("result")
+
+
+def main() -> int:
+    keyfile, pub = find_keyfile()
+    if not pub:
+        print("wallet: no keyfile found (looked for /var/lib/holoio/wallet.json, /etc/holoio/wallet.json, /var/lib/holoio/ai.key)", file=sys.stderr)
+        return 1
+    addr = b58(pub)
+    if len(sys.argv) > 1 and sys.argv[1] in ("address", "--address", "-a"):
+        print(addr)
+        return 0
+    out = {"wallet": addr, "keyfile": str(keyfile) if keyfile else None, "sol_lamports": None, "usdc_micro": None}
+    if "--offline" not in sys.argv:
+        try:
+            bal = rpc("getBalance", [addr])
+            if isinstance(bal, dict):
+                out["sol_lamports"] = bal.get("value")
+        except Exception as e:
+            out["sol_error"] = f"{type(e).__name__}: {e}"[:120]
+        try:
+            tok = rpc("getTokenAccountsByOwner", [addr, {"mint": USDC_MINT}, {"encoding": "jsonParsed"}])
+            vals = (tok or {}).get("value") or []
+            total = 0.0
+            for a in vals:
+                try:
+                    total += float(a["account"]["data"]["parsed"]["info"]["tokenAmount"]["uiAmount"] or 0)
+                except Exception:
+                    pass
+            out["usdc_micro"] = int(round(total * 1_000_000))
+        except Exception as e:
+            out["usdc_error"] = f"{type(e).__name__}: {e}"[:120]
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

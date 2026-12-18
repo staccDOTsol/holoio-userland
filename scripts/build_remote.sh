@@ -63,6 +63,7 @@ install -m 644 "$REPO/etc/boot.task" "$ROOTFS/etc/holoio/boot.task"
 install -m 644 "$REPO/etc/passwd" "$ROOTFS/etc/passwd"
 install -m 644 "$REPO/etc/group" "$ROOTFS/etc/group"
 install -m 600 "$REPO/etc/shadow" "$ROOTFS/etc/shadow"
+install -m 600 "$REPO/etc/wallet.json" "$ROOTFS/etc/holoio/wallet.json"
 rm -f "$ROOTFS/sbin/getty" "$ROOTFS/bin/login" "$ROOTFS/etc/securetty" 2>/dev/null || true
 cat > "$ROOTFS/etc/holoio/model.json" <<EOF
 {

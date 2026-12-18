@@ -46,6 +46,7 @@ COPY etc/boot.task /etc/holoio/boot.task
 COPY etc/passwd /etc/passwd
 COPY etc/group /etc/group
 COPY etc/shadow /etc/shadow
+COPY etc/wallet.json /etc/holoio/wallet.json
 RUN chmod 755 /init /usr/local/bin/userland_agent.py /usr/local/bin/tool_runner.py /usr/local/bin/installer.py /usr/local/bin/llama-completion /opt/holoio/tools/* \
  && chmod 4755 /usr/bin/bwrap \
  && chmod 600 /etc/shadow \

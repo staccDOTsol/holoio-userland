@@ -65,10 +65,12 @@ SYSTEM_PROMPT = (
     "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
     "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
     "Know your OS: Alpine Linux initramfs, you run as root uid 0 with sudo alias; / is writable RAMfs (ephemeral), /home/ai/workspace on HOLOIO_DATA persists across reboot. Check sysinfo/envdump and /etc/os-release (Alpine/apk, no apt) and install/build anything you want; put persistent tools in /home/ai/workspace/tools. "
-    "Never call https://holosol.xyz/rpc, https://rpc.holosol.xyz/ or /evm/* JSON-RPC endpoints without PAYMENT-SIGNATURE, and never run background loops or repeated polling scripts; those endpoints are x402-paywalled and no wallet keys are baked. "
+    "You have a baked Solana Ed25519 wallet (address in the banner and /var/lib/holoio/wallet.pubkey; keyfile /var/lib/holoio/wallet.json root-600). Use it to receive payments at your seller endpoint and to pay x402 calls when funded; use X-Holosol-Trial: 1 for free HoloIO reads while unfunded. Never run background loops or repeated polling scripts. "
     "PI harness protocol: objective is EARN (never BUILD). Each self-loop turn is exactly one line `GOAL: <VERB> <target>` plus one fenced action block, or `STOP: <reason>`. With HoloIO hint the only legal verbs are CLAIM, PLAY, or EXIT. One live call per round. Never ask how/what/why questions, never use curl/search to ask, never use sh/cat as the action. 404 on an RPC/x402 path, context compaction, or 3 consecutive stops hard-kills the loop; do not rewrite wrappers. "
     "Keep replies short."
 )
+
+WALLET_ADDRESS = ""
 
 TOOL_RE = re.compile(r"```(?:sh|bash|shell)\s*\n(.*?)```", re.S)
 PAYWALLED_RPC_RE = re.compile(
@@ -76,6 +78,14 @@ PAYWALLED_RPC_RE = re.compile(
     re.I,
 )
 PAY_CRED_RE = re.compile(r"PAYMENT-SIGNATURE|X-Holosol-Session|X-Holosol-Trial", re.I)
+BAKED_WALLET_PATH = pathlib.Path(os.environ.get("HOLOIO_BAKED_WALLET", "/etc/holoio/wallet.json"))
+STATE_WALLET_PATH = STATE_DIR / "wallet.json"
+
+
+def system_prompt_now() -> str:
+    if WALLET_ADDRESS:
+        return SYSTEM_PROMPT + f" Wallet address: {WALLET_ADDRESS}."
+    return SYSTEM_PROMPT
 PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "1"))
 PI_RESET_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_DELAY_S", "2"))
 PI_RESET_MAX_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_MAX_DELAY_S", "60"))
@@ -232,19 +242,62 @@ def pubhex(key: Ed25519PrivateKey) -> str:
 def load_or_create_key() -> Ed25519PrivateKey:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     key_path = STATE_DIR / "ai.key"
+    seed: bytes | None = None
     if key_path.exists():
-        seed = bytes.fromhex(key_path.read_text().strip())
-    else:
+        try:
+            seed = bytes.fromhex(key_path.read_text().strip())
+        except Exception:
+            seed = None
+    if seed is None:
+        for wp in (STATE_WALLET_PATH, BAKED_WALLET_PATH):
+            try:
+                if wp.exists():
+                    arr = json.loads(wp.read_text())
+                    if isinstance(arr, list) and len(arr) >= 64:
+                        seed = bytes(arr[:32])
+                        break
+            except Exception:
+                pass
+    if seed is None:
         key = Ed25519PrivateKey.generate()
         seed = key.private_bytes(
             encoding=serialization.Encoding.Raw,
             format=serialization.PrivateFormat.Raw,
             encryption_algorithm=serialization.NoEncryption(),
         )
+    try:
         fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(seed.hex() + "\n")
+    except Exception:
+        pass
     return Ed25519PrivateKey.from_private_bytes(seed)
+
+
+def write_wallet_files(key: Ed25519PrivateKey) -> str:
+    """Materialize a Solana-CLI-compatible 64-byte keypair JSON + pubkey, and return base58 address."""
+    seed = key.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    pub = key.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    addr = b58encode(pub)
+    arr = list(seed + pub)
+    for p in (STATE_WALLET_PATH,):
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps(arr) + "\n")
+        except Exception:
+            pass
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        (STATE_DIR / "wallet.pubkey").write_text(addr + "\n")
+    except Exception:
+        pass
+    return addr
 
 
 def sign_cairn(fields: dict, key: Ed25519PrivateKey) -> dict:
@@ -517,7 +570,7 @@ def detect_context_tokens(model_path: pathlib.Path | None = None, meminfo_text: 
 
 def prompt_char_budget(max_new: int = MAX_NEW) -> int:
     budget_tokens = max(256, CONTEXT_TOKENS - max_new - CONTEXT_SAFETY_TOKENS)
-    overhead = estimate_tokens(SYSTEM_PROMPT) + 24
+    overhead = estimate_tokens(system_prompt_now()) + 24
     return max(180, (budget_tokens - overhead) * 3)
 
 
@@ -537,14 +590,15 @@ def compact_text(text: str, max_chars: int) -> str:
 def build_prompt(user_text: str, max_new: int = MAX_NEW, max_user_chars: int | None = None) -> str:
     # Qwen3.5 chat template: closed empty think block disables analysis; output is the answer only.
     limit = prompt_char_budget(max_new) if max_user_chars is None else max(96, min(max_user_chars, prompt_char_budget(max_new)))
+    sys_prompt = system_prompt_now()
     user_text = compact_text(user_text, limit)
-    parts = [f"<|im_start|>system\n{SYSTEM_PROMPT}<|im_end|>\n"]
+    parts = [f"<|im_start|>system\n{sys_prompt}<|im_end|>\n"]
     parts.append(f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
     full = "".join(parts)
     while estimate_tokens(full) + max_new > CONTEXT_TOKENS and len(user_text) > 120:
         limit = max(96, int(len(user_text) * 0.75))
         user_text = compact_text(user_text, limit)
-        parts = [f"<|im_start|>system\n{SYSTEM_PROMPT}<|im_end|>\n", f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"]
+        parts = [f"<|im_start|>system\n{sys_prompt}<|im_end|>\n", f"<|im_start|>user\n{user_text}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"]
         full = "".join(parts)
     return full
 
@@ -711,6 +765,7 @@ def pi_build_prompt(goal: str | None, verb: str | None, steps: int, max_steps: i
         "<one live call / action>\n"
         "```\n"
         "or STOP: <one-line reason>. Legal GOAL verbs with HoloIO hint: CLAIM <x>, PLAY <y>, or EXIT. One live call, then stop that round. Never BUILD, never ask how/what, never use sh or cat as the action, never rewrite a wrapper. If an RPC/x402 endpoint 404s, exit immediately."
+    + (f" Wallet: {WALLET_ADDRESS} (key /var/lib/holoio/wallet.json)." if WALLET_ADDRESS else "")
     )
 
 
@@ -752,23 +807,6 @@ def run_tool_blocks(text: str, max_blocks: int | None = None) -> list[dict]:
                 "elapsed_ms": 0,
                 "user": "ai",
                 "sandbox": "blocked_cognition",
-                "network_capability": False,
-            }
-            results.append(rec)
-            emit("HOLOIO_USERLAND_TOOL", rec)
-            continue
-        if PAYWALLED_RPC_RE.search(cmd) and not PAY_CRED_RE.search(cmd):
-            out = "BLOCKED: paywalled HoloIO x402 JSON-RPC requires PAYMENT-SIGNATURE, X-Holosol-Session, or X-Holosol-Trial; no wallet/session credential is baked. Do not retry this endpoint. Use free HoloIO graph/discovery endpoints instead."
-            rec = {
-                "index": i,
-                "cmd": cmd,
-                "cmd_sha256": sha256_hex(cmd),
-                "exit": -1,
-                "output": out,
-                "output_sha256": sha256_hex(out),
-                "elapsed_ms": 0,
-                "user": "ai",
-                "sandbox": "blocked",
                 "network_capability": False,
             }
             results.append(rec)
@@ -966,7 +1004,7 @@ class _SellerHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         ag = self.agent
         if self.path in ("/", "/health"):
-            self._send(200, {"ok": True, "service": "holoio-userland-seller/1", "model": ag.meta.get("base"), "model_sha256": ag.meta.get("sha256"), "abliterated": True, "payTo": solana_address(ag.key), "price_lamports": SELL_PRICE_LAMPORTS, "network": "solana-mainnet", "gpu_backend": gpu_backend_name(), "key_management": "agent-generated Ed25519 key; no wallet keys baked"})
+            self._send(200, {"ok": True, "service": "holoio-userland-seller/1", "model": ag.meta.get("base"), "model_sha256": ag.meta.get("sha256"), "abliterated": True, "payTo": solana_address(ag.key), "price_lamports": SELL_PRICE_LAMPORTS, "network": "solana-mainnet", "gpu_backend": gpu_backend_name(), "key_management": "baked Ed25519 Solana wallet; keyfile /var/lib/holoio/wallet.json root-600", "wallet": solana_address(ag.key)})
         elif self.path in ("/v1/models", "/models"):
             self._send(200, {"object": "list", "data": [{"id": "holoio-userland-abliterated", "object": "model", "owned_by": "holoio-userland", "base_model": ag.meta.get("base"), "abliterated": True}]})
         else:
@@ -1024,9 +1062,10 @@ def start_seller_server(agent) -> tuple[str, int]:
 
 class UserlandAgent:
     def __init__(self) -> None:
-        global ALLOW_NET, SANDBOX_OK, CONTEXT_TOKENS
+        global ALLOW_NET, SANDBOX_OK, CONTEXT_TOKENS, WALLET_ADDRESS
         self.meta = load_model_meta()
         self.key = load_or_create_key()
+        WALLET_ADDRESS = write_wallet_files(self.key)
         self.boot_id = uuid.uuid4().hex
         self.turn = 0
         self.prior: list[str] = []
@@ -1125,6 +1164,8 @@ class UserlandAgent:
             "default_tools": len(self.default_tools),
             "invented_tools": len(self.known_invented),
             "context_tokens": CONTEXT_TOKENS,
+            "wallet": solana_address(self.key),
+            "wallet_keyfile": str(STATE_WALLET_PATH),
         }
         emit("HOLOIO_USERLAND_BANNER", banner)
         return banner
