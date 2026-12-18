@@ -64,7 +64,7 @@ SYSTEM_PROMPT = (
     "Run POSIX sh in /home/ai/workspace via fenced ```sh blocks. "
     "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
     "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
-    "No sudo/root/apt-get/apk: the baked initramfs has no package manager; use baked tools and write scripts under /home/ai/workspace/tools (shared read-write). "
+    "Know your OS: Alpine Linux initramfs, user ai uid 1000, no root/sudo by default; / is ephemeral and /home/ai/workspace (+ workspace/tools) is writable shared canvas. Check sysinfo/envdump and /etc/os-release instead of assuming apt/sudo; you may download/build/install anything portable under /home/ai/workspace/tools with baked curl/tar/etc. "
     "Never call https://holosol.xyz/rpc, https://rpc.holosol.xyz/ or /evm/* JSON-RPC endpoints without PAYMENT-SIGNATURE, and never run background loops or repeated polling scripts; those endpoints are x402-paywalled and no wallet keys are baked. "
     "PI harness protocol: each self-loop action turn is exactly one line `GOAL: <ONE VERB> <target>` plus exactly one fenced ```sh block, or `STOP: <reason>`. Never ask how/what/why questions and never use curl/search to ask questions. One verb goal, max 8 steps; on 404/compaction/stop the round ends and a fresh goal starts automatically. Keep working 24/7. "
     "Keep replies short."
@@ -80,11 +80,6 @@ PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "8"))
 PI_RESET_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_DELAY_S", "2"))
 PI_RESET_MAX_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_MAX_DELAY_S", "60"))
 PI_STATE_PATH = STATE_DIR / "pi_state.json"
-PKG_ROOT_RE = re.compile(
-    r"(?:^|[;&|]\s*)(?:sudo\s+|doas\s+)?(?:apt-get|apt|apk|dnf|yum|pacman|zypper)\s+(?:update|upgrade|install|add|remove|del)\b"
-    r"|(?:^|[;&|]\s*)(?:sudo|doas|su)\s+",
-    re.I,
-)
 PI_COGNITION_RE = re.compile(
     r"(?:google\.[a-z.]+/search|bing\.com/search|duckduckgo\.com|search\.brave\.com|/search\?[^\n]*q=|search\?q=)"
     r"|(?:how(?:\+|%20| |-|_)(?:to|do|can)(?:\+|%20| |-|_)(?:i(?:\+|%20| |-|_))?earn)"
@@ -652,23 +647,6 @@ def run_tool_blocks(text: str, max_blocks: int | None = None) -> list[dict]:
         if not cmd:
             continue
         t0 = time.time()
-        if PKG_ROOT_RE.search(cmd):
-            out = "BLOCKED: no sudo/root/package manager in HoloIO Userland (read-only baked initramfs, no apt-get/apk install). Use baked tools and write scripts in /home/ai/workspace/tools (shared rw)."
-            rec = {
-                "index": i,
-                "cmd": cmd,
-                "cmd_sha256": sha256_hex(cmd),
-                "exit": -1,
-                "output": out,
-                "output_sha256": sha256_hex(out),
-                "elapsed_ms": 0,
-                "user": "ai",
-                "sandbox": "blocked_pkg",
-                "network_capability": False,
-            }
-            results.append(rec)
-            emit("HOLOIO_USERLAND_TOOL", rec)
-            continue
         if pi_is_cognition_command(cmd):
             out = "BLOCKED: curl/search-as-cognition is disabled. Do not ask 'how' or search; execute one concrete action or STOP."
             rec = {
