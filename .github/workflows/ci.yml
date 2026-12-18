@@ -22,17 +22,19 @@ jobs:
         run: python3 -m pip install --quiet cryptography
       - name: Static checks
         run: |
-          python3 -m py_compile agent/userland_agent.py agent/tool_runner.py agent/installer.py scripts/verify_receipt.py scripts/e2e_summary.py
+          python3 -m py_compile agent/userland_agent.py agent/tool_runner.py agent/installer.py scripts/verify_receipt.py scripts/e2e_summary.py scripts/explode_matrix.py scripts/publish_release_assets.py
           python3 - <<'PY'
           import pathlib
           tools = sorted(p.name for p in pathlib.Path('rootfs/tools').iterdir() if p.is_file())
-          assert len(tools) == 13, f'expected 13 baked tools, found {tools}'
+          assert len(tools) == 14 and 'wallet' in tools, f'expected 14 baked tools incl wallet, found {tools}'
           print('baked tools:', ' '.join(tools))
           import json, glob
-          for p in glob.glob('bases/*.json'):
+          for p in glob.glob('bases/*.json') + glob.glob('bases/large/*.json'):
               d = json.load(open(p))
               assert d.get('abliterated') is True, f'{p}: abliterated-only gate failed'
               for k in ('base_id','base_name','model_url','model_sha256','model_size','license'):
                   assert d.get(k), f'{p}: missing {k}'
           print('static checks ok')
           PY
+          python3 scripts/explode_matrix.py --tiers all --format json > /dev/null
+          bash -n scripts/ci_build_artifacts.sh scripts/build_remote.sh scripts/build_variant_iso.sh
