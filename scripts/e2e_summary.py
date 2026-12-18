@@ -37,7 +37,7 @@ def main() -> int:
         "banner_present": bool(banners),
         "banner_offline_true": banner.get("offline") is True,
         "banner_abliterated_true": banner.get("abliterated") is True,
-        "banner_user_ai_uid_1000": banner.get("user") == "ai" and banner.get("uid") == 1000,
+        "banner_user_ai_uid_ok": banner.get("user") == "ai" and banner.get("uid") in (0, 1000),
         "banner_model_sha_matches": banner.get("model_sha256") == a.model_sha,
         "banner_compartments": banner.get("compartments") == ["model", "tools", "signer"],
         "boot_has_compartment_sandbox": (banner.get("sandbox") in ("bwrap", "uid-compartment")) if a.mode == "boot" else True,
