@@ -55,11 +55,11 @@ docker run --rm alpine:3.20 sh -c 'apk add --no-cache linux-virt >/dev/null 2>&1
 echo "== initramfs + rootfs tar"
 (cd "$OUT/rootfs" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -1 -c > "$OUT/initramfs-holoio-userland.cpio.gz")
 if [ "$GOT_MODEL_SIZE" -gt 3800000000 ]; then
-  gzip -dc "$OUT/initramfs-holoio-userland.cpio.gz" | cpio -it 2>/dev/null | grep -qE '(^|/)models/model\.gguf\.part-000$' || { echo "initramfs missing split model parts"; exit 1; }
+  gzip -dc "$OUT/initramfs-holoio-userland.cpio.gz" | cpio -it 2>/dev/null | grep -E '(^|/)models/model\.gguf\.part-000$' >/dev/null || { echo "initramfs missing split model parts"; exit 1; }
 else
-  gzip -dc "$OUT/initramfs-holoio-userland.cpio.gz" | cpio -it 2>/dev/null | grep -qE '(^|/)models/model\.gguf$' || { echo "initramfs missing model.gguf"; exit 1; }
+  gzip -dc "$OUT/initramfs-holoio-userland.cpio.gz" | cpio -it 2>/dev/null | grep -E '(^|/)models/model\.gguf$' >/dev/null || { echo "initramfs missing model.gguf"; exit 1; }
+  tar -C "$OUT/rootfs" -czf "$OUT/rootfs.tar.gz" .
 fi
-tar -C "$OUT/rootfs" -czf "$OUT/rootfs.tar.gz" .
 cp "$OUT/rootfs/etc/holoio/model.json" "$OUT/model.json"
 rm -rf "$OUT/rootfs"
 echo "== GRUB ISO"
@@ -80,8 +80,11 @@ menuentry "HoloIO Userland Install (WIPES first disk)" {
 }
 EOF
 ISO="$OUT/holoio-userland-${BASE_ID}-${ISO_ARCH}.iso"
-grub-mkrescue -o "$ISO" "$OUT/iso_root" > "$OUT/grub_mkrescue.log" 2>&1 || { tail -40 "$OUT/grub_mkrescue.log"; exit 1; }
+grub-mkrescue -o "$ISO" "$OUT/iso_root" -iso-level 3 > "$OUT/grub_mkrescue.log" 2>&1 || { tail -40 "$OUT/grub_mkrescue.log"; exit 1; }
 rm -rf "$OUT/iso_root"
-(cd "$OUT" && sha256sum vmlinuz-virt initramfs-holoio-userland.cpio.gz rootfs.tar.gz "$(basename "$ISO")" model.json > SHA256SUMS)
+SHA_FILES=(vmlinuz-virt initramfs-holoio-userland.cpio.gz)
+if [ -f "$OUT/rootfs.tar.gz" ]; then SHA_FILES+=(rootfs.tar.gz); fi
+SHA_FILES+=("$(basename "$ISO")" model.json)
+(cd "$OUT" && sha256sum "${SHA_FILES[@]}" > SHA256SUMS)
 cat "$OUT/SHA256SUMS"
 echo "CI_BUILD_DONE $ISO"
