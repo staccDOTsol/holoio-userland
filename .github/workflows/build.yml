@@ -106,6 +106,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE_ID: ${{ matrix.job.base_id }}
           ISO_ARCH: ${{ matrix.job.iso_arch }}
+          ISO_NAME: ${{ matrix.job.iso_name }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
@@ -115,5 +116,19 @@ jobs:
             TAG="edge"
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "HoloIO Userland edge" --notes "Rolling build from main ${GITHUB_SHA}. Rebuilt on every push."
           fi
-          gh release upload "$TAG" release/* --clobber
+          # Remove stale unsplit names (older broken runs uploaded tiny model-less ISOs/initramfs).
+          for name in "${ISO_NAME}" "${ISO_ARCH}-${BASE_ID}-initramfs-holoio-userland.cpio.gz" "${ISO_ARCH}-${BASE_ID}-rootfs.tar.gz"; do
+            gh release delete-asset "$TAG" "$name" -y >/dev/null 2>&1 || true
+          done
+          # Upload one file at a time with delete+retry; avoids clobber races on large split parts.
+          for f in release/*; do
+            name="$(basename "$f")"
+            ok=0
+            for attempt in 1 2 3; do
+              gh release delete-asset "$TAG" "$name" -y >/dev/null 2>&1 || true
+              if gh release upload "$TAG" "$f" --clobber; then ok=1; break; fi
+              sleep $((attempt * 5))
+            done
+            [ "$ok" = 1 ] || { echo "FAILED upload $name"; exit 1; }
+          done
           echo "PUBLISHED $TAG base=${BASE_ID} arch=${ISO_ARCH}" >> "$GITHUB_STEP_SUMMARY"
