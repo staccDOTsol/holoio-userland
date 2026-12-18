@@ -25,7 +25,7 @@ ARGS=(--build-arg "BASE_ID=${BASE_ID}" --build-arg "BASE_NAME=${BASE_NAME}" --bu
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 echo "== docker build $TAG ($ISO_ARCH)"
-DOCKER_BUILDKIT=1 docker build -t "$TAG" "${ARGS[@]}" . > "$OUT/docker_build.log" 2>&1 || { tail -60 "$OUT/docker_build.log"; exit 1; }
+DOCKER_BUILDKIT=1 timeout --signal=TERM 1500 docker build --progress=plain -t "$TAG" "${ARGS[@]}" . > "$OUT/docker_build.log" 2>&1 || { echo "docker build failed/timed out"; tail -80 "$OUT/docker_build.log"; exit 1; }
 docker tag "$TAG" holoio-userland:latest
 echo "== offline container e2e (--network none)"
 docker run --rm --network none -e HOLOIO_ONESHOT=1 "$TAG" > "$OUT/e2e_container_serial.log" 2>&1 || { tail -80 "$OUT/e2e_container_serial.log"; exit 1; }
