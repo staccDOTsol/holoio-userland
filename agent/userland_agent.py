@@ -87,6 +87,8 @@ def system_prompt_now() -> str:
         return SYSTEM_PROMPT + f" Wallet address: {WALLET_ADDRESS}."
     return SYSTEM_PROMPT
 PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "1"))
+# Output-format/validation misses are retried forever and never count toward the 3-stop hard kill.
+PI_SOFT_STOP_REASONS = {"invalid_goal", "missing_goal", "no_action", "multiple_actions", "banned_action", "curl_cognition", "paywall_blocked"}
 PI_RESET_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_DELAY_S", "2"))
 PI_RESET_MAX_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_MAX_DELAY_S", "60"))
 PI_STATE_PATH = STATE_DIR / "pi_state.json"
@@ -700,11 +702,9 @@ def pi_parse_goal(raw: str) -> tuple[str | None, str]:
     low = g.lower()
     if "how do i earn" in low or "how to earn" in low:
         return None, "question_goal_banned"
-    if pi_is_question(g):
+    if g.rstrip().endswith("?"):
         return None, "goal_is_question"
     words = g.split()
-    if len(words) > 12:
-        return None, "goal_too_long"
     verb_raw = words[0]
     verb = re.sub(r"[^A-Za-z0-9_-]", "", verb_raw).upper()
     if not verb:
@@ -1367,8 +1367,10 @@ class UserlandAgent:
                 append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": "pi_stop", "goal": pi_goal or "", "reason": reason, "detail": detail[:300], "ts": int(time.time())})
             except Exception:
                 pass
-            print(f"HOLOIO_USERLAND_PI_STOP reason={reason} goal={pi_goal or '-'} steps={pi_steps}/{PI_MAX_STEPS} detail={detail[:160]}", flush=True)
-            consecutive_stops += 1
+            soft = reason in PI_SOFT_STOP_REASONS
+            print(f"HOLOIO_USERLAND_PI_STOP reason={reason} soft={int(soft)} goal={pi_goal or '-'} steps={pi_steps}/{PI_MAX_STEPS} detail={detail[:160]}", flush=True)
+            if not soft:
+                consecutive_stops += 1
             fatal = reason in ("http_404", "compacted") or consecutive_stops > 2
             if fatal:
                 kill_payload = {
