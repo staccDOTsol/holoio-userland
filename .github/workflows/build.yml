@@ -12,6 +12,10 @@ on:
         default: "standard"
         type: choice
         options: [standard, large, all]
+      bases:
+        description: "Optional space/comma separated base_ids to rebuild (empty = all)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -26,10 +30,12 @@ jobs:
       - uses: actions/checkout@v4
       - id: set
         name: Explode N x N ISO matrix
+        env:
+          TIERS: ${{ github.event.inputs.tiers || 'standard' }}
+          BASES: ${{ github.event.inputs.bases || '' }}
         run: |
-          TIERS="${{ github.event.inputs.tiers || 'standard' }}"
-          python3 scripts/explode_matrix.py --tiers "$TIERS" --format actions >> "$GITHUB_OUTPUT"
-          python3 scripts/explode_matrix.py --tiers "$TIERS" --format summary | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/explode_matrix.py --tiers "$TIERS" --bases "$BASES" --format actions >> "$GITHUB_OUTPUT"
+          python3 scripts/explode_matrix.py --tiers "$TIERS" --bases "$BASES" --format summary | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: prepare

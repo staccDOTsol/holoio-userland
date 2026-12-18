@@ -18,8 +18,11 @@ ARG MODEL_URL=https://github.com/staccDOTsol/holoio-userland/releases/download/v
 ARG MODEL_SHA256=98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99b
 RUN apk add --no-cache curl ca-certificates \
  && mkdir -p /models \
- && curl -L --fail --retry 3 -sS -o /models/model.gguf "$MODEL_URL" \
- && echo "${MODEL_SHA256}  /models/model.gguf" | sha256sum -c -
+ && ok=0 && for i in 1 2 3 4 5; do \
+      if curl -L --fail --retry 5 --retry-all-errors --connect-timeout 15 --max-time 1800 --speed-time 60 --speed-limit 10240 -sS -o /models/model.gguf "$MODEL_URL" \
+         && echo "${MODEL_SHA256}  /models/model.gguf" | sha256sum -c -; then ok=1; break; fi; \
+      rm -f /models/model.gguf; sleep 5; \
+    done && [ "$ok" = "1" ]
 
 FROM alpine:${ALPINE_VERSION} AS rootfs
 ARG BASE_ID=holoio-qwen3.5-0.8b-abliterated-v3

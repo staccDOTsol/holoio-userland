@@ -80,10 +80,16 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tiers", choices=("standard", "large", "all"), default="standard")
     ap.add_argument("--format", choices=("actions", "json", "summary"), default="summary")
+    ap.add_argument("--bases", default="", help="optional comma/space separated base_ids to build")
     ap.add_argument("--out", default="")
     args = ap.parse_args()
 
     bases = load_bases(args.tiers)
+    if args.bases.strip():
+        wanted = set(args.bases.replace(",", " ").split())
+        missing = wanted - {b["base_id"] for b in bases}
+        assert not missing, f"unknown base_ids: {sorted(missing)}"
+        bases = [b for b in bases if b["base_id"] in wanted]
     jobs = explode(bases)
     if args.format == "actions":
         out = "matrix=" + json.dumps(jobs, separators=(",", ":"))
