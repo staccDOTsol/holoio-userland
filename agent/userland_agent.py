@@ -878,7 +878,17 @@ class UserlandAgent:
             pass
         last_output = ""
         recent_outputs: list[str] = []
+        recent_cmds: list[list[str]] = []
         repeat_count = 0
+        force_i = 0
+        REPEAT_TASKS = [
+            "Run `ls -la /home/ai/workspace` and then describe one file or directory you see.",
+            "Run `netcheck` and state the online result in one sentence.",
+            "Run `curl -fsSL https://rpc.holosol.xyz/v1/models?limit=1 | head -c 300` and state one model id you see.",
+            "Run `cat /home/ai/goal.md` and summarize your current goal in one sentence.",
+            "Run `files /home/ai/workspace` and pick one file to inspect next.",
+            "Run `df -h /var/lib/holoio /tmp` and report one number.",
+        ]
         human_boot = ""
         stdin_open = True
         if not ONESHOT:
@@ -929,6 +939,18 @@ class UserlandAgent:
             except Exception:
                 pass
         while True:
+            if repeat_count >= 4 and not ONESHOT:
+                cmd = REPEAT_TASKS[force_i % len(REPEAT_TASKS)]
+                force_i += 1
+                direct = run_tool_blocks("```sh\n" + cmd + "\n```")
+                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "force_diversify", "cmd": cmd, "recovered": True})
+                last_output = ("FORCED TASK: " + cmd + "\nTOOL RESULTS: " + " | ".join(
+                    f"$ {t.get('cmd')} => exit={t.get('exit')} {str(t.get('output',''))[:300]}" for t in direct[:2]
+                ))[:1200]
+                recent_outputs = []
+                recent_cmds = []
+                repeat_count = 0
+                continue
             if not ALLOW_NET and online_probe():
                 ALLOW_NET = True
                 self.hw["online"] = True
@@ -968,9 +990,10 @@ class UserlandAgent:
                 tail = last_output[-650:].strip()
                 status = "online=true; network tools enabled; HoloIO RPC is reachable" if (self.hw.get("online") or ALLOW_NET) else "online=false"
                 if repeat_count > 0:
-                    prompt = "STOP REPEATING. Your previous answer was rejected as a duplicate. Do not reuse that sentence or paraphrase it. Machine status: " + status + ". Emit exactly one fenced sh code block that runs one useful inspection command (for example: ```sh\nsysinfo\n```) and no other prose."
-                    turn_temperature = 0.65
-                    turn_seed = (int(time.time()) % 100000) + 7
+                    task = REPEAT_TASKS[(self.turn + force_i) % len(REPEAT_TASKS)]
+                    prompt = ("STOP REPEATING. Your previous answer was rejected as a duplicate. Do not run sysinfo and do not reuse any previous command or paragraph. Machine status: " + status + ". Do this now: " + task + " Emit exactly one fenced sh block for that task and no other prose.")
+                    turn_temperature = 0.8
+                    turn_seed = (int(time.time()) % 100000) + 31 * repeat_count + force_i
                 else:
                     prompt = ("Standing goal: " + goal + "\nMachine status: " + status + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself. Compose or invent tools if useful.")
             try:
@@ -981,16 +1004,22 @@ class UserlandAgent:
                 time.sleep(0.5)
                 continue
             out = str(rec.get("output", ""))
+            tools = rec.get("tool_calls") or []
+            cmds_norm = [re.sub(r"\s+", " ", str(t.get("cmd", "")).strip().lower()) for t in tools if str(t.get("cmd", "")).strip()]
             norm_out = re.sub(r"\s+", " ", out.strip().lower())
-            is_repeat = bool(norm_out) and any(norm_out == re.sub(r"\s+", " ", x.strip().lower()) or (len(norm_out) > 25 and norm_out[:80] == re.sub(r"\s+", " ", x.strip().lower())[:80]) for x in recent_outputs)
+            text_repeat = bool(norm_out) and any(norm_out == re.sub(r"\s+", " ", x.strip().lower()) or (len(norm_out) > 25 and norm_out[:80] == re.sub(r"\s+", " ", x.strip().lower())[:80]) for x in recent_outputs)
+            cmd_repeat = bool(cmds_norm) and any(cmds_norm == x for x in recent_cmds)
+            is_repeat = text_repeat or cmd_repeat
             if is_repeat and source == "self_loop":
                 repeat_count += 1
-                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "anti_repeat", "repeat_count": repeat_count, "recovered": False})
+                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "anti_repeat", "repeat_count": repeat_count, "recovered": False, "repeat_cmd": cmds_norm[:1]})
             else:
                 repeat_count = 0
             recent_outputs.append(out)
             recent_outputs = recent_outputs[-4:]
-            tools = rec.get("tool_calls") or []
+            if cmds_norm:
+                recent_cmds.append(cmds_norm)
+                recent_cmds = recent_cmds[-4:]
             if tools:
                 extra = " | ".join(f"$ {t.get('cmd')} => exit={t.get('exit')} {str(t.get('output',''))[:300]}" for t in tools[:2])
                 last_output = ("OUTPUT: " + out[:240] + "\nTOOL RESULTS: " + extra)[:1200]

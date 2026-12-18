@@ -17,6 +17,10 @@ done
 for m in amdgpu amdkfd i915 xe nvidia nvidia_modeset mt7925e mt7925_common; do
   modprobe "$m" >/dev/null 2>&1 || true
 done
+# USB / HID keyboard modules so the optional console human steering window works on real hardware.
+for m in xhci_pci xhci_hcd usbhid hid_generic i2c_hid i2c_hid_acpi; do
+  modprobe "$m" >/dev/null 2>&1 || true
+done
 sleep 1 2>/dev/null || true
 
 # Disk installer mode: kernel cmdline holoio.install=/dev/sdX or /dev/nvme0n1 (WIPES the disk).
