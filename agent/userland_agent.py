@@ -51,7 +51,7 @@ ONESHOT = os.environ.get("HOLOIO_ONESHOT", "") in ("1", "true", "yes")
 # Auto-sized at boot by detect_context_tokens() from the model's GGUF context_length and machine memory.
 # HOLOIO_CONTEXT_TOKENS overrides explicitly; 1024 is only the pre-detect/QEMU-constrained fallback.
 CONTEXT_TOKENS = int(os.environ.get("HOLOIO_CONTEXT_TOKENS", "1024"))
-CONTEXT_AUTO_MAX = int(os.environ.get("HOLOIO_CONTEXT_MAX_TOKENS", "32768"))
+CONTEXT_AUTO_MAX = int(os.environ.get("HOLOIO_CONTEXT_MAX_TOKENS", "0"))  # 0 = no arbitrary cap; use model native context
 CONTEXT_SAFETY_TOKENS = 48
 TOOLS_DIR = pathlib.Path(os.environ.get("HOLOIO_TOOLS_DIR", "/opt/holoio/tools"))
 INVENTED_TOOLS_DIR = WORKSPACE / "tools"
@@ -64,7 +64,7 @@ SYSTEM_PROMPT = (
     "Run POSIX sh in /home/ai/workspace via fenced ```sh blocks. "
     "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
     "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
-    "Know your OS: Alpine Linux initramfs, user ai uid 1000, no root/sudo by default; / is ephemeral and /home/ai/workspace (+ workspace/tools) is writable shared canvas. Check sysinfo/envdump and /etc/os-release instead of assuming apt/sudo; you may download/build/install anything portable under /home/ai/workspace/tools with baked curl/tar/etc. "
+    "Know your OS: Alpine Linux initramfs, you run as root uid 0 with sudo alias; / is writable RAMfs (ephemeral), /home/ai/workspace on HOLOIO_DATA persists across reboot. Check sysinfo/envdump and /etc/os-release (Alpine/apk, no apt) and install/build anything you want; put persistent tools in /home/ai/workspace/tools. "
     "Never call https://holosol.xyz/rpc, https://rpc.holosol.xyz/ or /evm/* JSON-RPC endpoints without PAYMENT-SIGNATURE, and never run background loops or repeated polling scripts; those endpoints are x402-paywalled and no wallet keys are baked. "
     "PI harness protocol: each self-loop action turn is exactly one line `GOAL: <ONE VERB> <target>` plus exactly one fenced ```sh block, or `STOP: <reason>`. Never ask how/what/why questions and never use curl/search to ask questions. One verb goal, max 8 steps; on 404/compaction/stop the round ends and a fresh goal starts automatically. Keep working 24/7. "
     "Keep replies short."
@@ -284,11 +284,23 @@ def emit(prefix: str, obj: dict) -> None:
     print(f"{prefix} {json.dumps(obj, sort_keys=True, separators=(',', ':'))}", flush=True)
 
 
+def sha256_file(path: pathlib.Path, chunk_size: int = 4 * 1024 * 1024) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def load_model_meta() -> dict:
     meta = json.loads(MODEL_META.read_text())
     if meta.get("abliterated") is not True:
         raise RuntimeError("abliterated-only gate: model.json must declare abliterated=true")
-    actual = sha256_hex(MODEL_PATH.read_bytes())
+    # Stream the model hash: never read multi-GB GGUF files into RAM just to verify them.
+    actual = sha256_file(MODEL_PATH)
     expected = meta.get("sha256")
     if actual != expected:
         raise RuntimeError(f"model sha256 mismatch: {actual} != {expected}")
@@ -349,20 +361,21 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(text.encode("utf-8")) + 2) // 3)
 
 
-def gguf_context_length(path: str | pathlib.Path) -> int | None:
-    """Read GGUF metadata context_length without loading the model (pure header parser)."""
+def gguf_metadata(path: str | pathlib.Path) -> dict:
+    """Read scalar GGUF metadata needed for context sizing without loading the model."""
+    out: dict = {}
     try:
         p = pathlib.Path(path)
         with p.open("rb") as f:
             if f.read(4) != b"GGUF":
-                return None
+                return out
             version = struct.unpack("<I", f.read(4))[0]
             if version < 2:
-                return None
+                return out
             f.read(8)  # tensor_count
             n_kv = struct.unpack("<Q", f.read(8))[0]
             if n_kv > 200_000:
-                return None
+                return out
 
             def read_str() -> str:
                 n = struct.unpack("<Q", f.read(8))[0]
@@ -371,6 +384,10 @@ def gguf_context_length(path: str | pathlib.Path) -> int | None:
                 return f.read(n).decode("utf-8", "replace")
 
             scalar_fmt = {0: ("<B", 1), 1: ("<b", 1), 2: ("<H", 2), 3: ("<h", 2), 4: ("<I", 4), 5: ("<i", 4), 6: ("<f", 4), 7: ("<?", 1), 10: ("<Q", 8), 11: ("<q", 8), 12: ("<d", 8)}
+            tail_want = (
+                ".context_length", ".block_count", ".attention.head_count", ".attention.head_count_kv",
+                ".attention.key_length", ".attention.value_length", ".embedding_length",
+            )
 
             def read_val(t: int, want: bool = False):
                 if t in scalar_fmt:
@@ -392,26 +409,55 @@ def gguf_context_length(path: str | pathlib.Path) -> int | None:
                     return None
                 raise ValueError(f"bad gguf type {t}")
 
-            found: dict[str, int] = {}
             for _ in range(n_kv):
                 key = read_str()
                 t = struct.unpack("<I", f.read(4))[0]
-                want = key.endswith(".context_length") or key in ("context_length", "n_ctx_train")
-                if want and t in (0, 1, 2, 3, 4, 5, 10, 11):
-                    val = read_val(t, True)
-                    if isinstance(val, int) and val > 0:
-                        found[key] = val
+                want = (
+                    key == "general.architecture"
+                    or key in ("context_length", "n_ctx_train")
+                    or any(key.endswith(s) for s in tail_want)
+                )
+                if want and (t in scalar_fmt or t == 8):
+                    out[key] = read_val(t, True)
                 else:
                     read_val(t, False)
-            if not found:
-                return None
-            return max(found.values())
+    except Exception:
+        return out
+    return out
+
+
+def gguf_context_length(path: str | pathlib.Path) -> int | None:
+    meta = gguf_metadata(path)
+    vals = [int(v) for k, v in meta.items() if (k.endswith(".context_length") or k in ("context_length", "n_ctx_train")) and isinstance(v, int) and v > 0]
+    return max(vals) if vals else None
+
+
+def gguf_kv_bytes_per_token(meta: dict) -> int | None:
+    """KV cache bytes per token from GGUF (fp16 K+V) — lets us use real model+RAM limits instead of an arbitrary cap."""
+    try:
+        arch = str(meta.get("general.architecture") or "")
+        if not arch:
+            return None
+        def g(suffix: str) -> int | None:
+            v = meta.get(f"{arch}.{suffix}")
+            return int(v) if isinstance(v, (int, float)) and v > 0 else None
+        layers = g("block_count")
+        head_count = g("attention.head_count")
+        head_count_kv = g("attention.head_count_kv") or head_count
+        key_len = g("attention.key_length")
+        val_len = g("attention.value_length")
+        embed = g("embedding_length")
+        if (not key_len or not val_len) and head_count and embed:
+            key_len = val_len = embed // head_count
+        if not (layers and head_count_kv and key_len and val_len):
+            return None
+        return int(layers * head_count_kv * (key_len + val_len) * 2)
     except Exception:
         return None
 
 
 def detect_context_tokens(model_path: pathlib.Path | None = None, meminfo_text: str | None = None) -> int:
-    """Choose n_ctx from the model's real GGUF context window and available machine RAM."""
+    """Choose n_ctx from GGUF native context_length, KV bytes/token, and machine RAM (no arbitrary 32k cap)."""
     env = os.environ.get("HOLOIO_CONTEXT_TOKENS", "").strip()
     if env.isdigit() and int(env) >= 512:
         return int(env)
@@ -430,31 +476,39 @@ def detect_context_tokens(model_path: pathlib.Path | None = None, meminfo_text: 
                 break
     except Exception:
         pass
-    usable_gb = max(0.0, (mem_total - model_bytes) / (1024 ** 3)) if mem_total > 0 else 0.0
-    if usable_gb >= 48:
-        target = 32768
-    elif usable_gb >= 16:
-        target = 16384
-    elif usable_gb >= 8:
-        target = 8192
-    elif usable_gb >= 3:
-        target = 4096
-    elif usable_gb >= 1:
-        target = 2048
-    else:
-        target = 1024
-    target = min(target, max(1024, CONTEXT_AUTO_MAX))
-    model_max = gguf_context_length(mp)
+    meta = gguf_metadata(mp)
+    model_max = None
+    vals = [int(v) for k, v in meta.items() if (k.endswith(".context_length") or k in ("context_length", "n_ctx_train")) and isinstance(v, int) and v > 0]
+    if vals:
+        model_max = max(vals)
     if model_max is None:
         try:
-            meta = json.loads(MODEL_META.read_text())
-            model_max = int(meta.get("context_length") or meta.get("context_window") or meta.get("max_context") or 0) or None
+            meta_json = json.loads(MODEL_META.read_text())
+            model_max = int(meta_json.get("context_length") or meta_json.get("context_window") or meta_json.get("max_context") or 0) or None
         except Exception:
             model_max = None
+    kv_per_token = gguf_kv_bytes_per_token(meta)
+    target = 0
+    if mem_total > 0:
+        # Reserve 40% of RAM for OS / Vulkan runtime / compute buffers / mmap overhead; rest can back KV cache.
+        budget = max(0, int(mem_total * 0.60) - model_bytes)
+        if kv_per_token and budget > 0:
+            target = budget // kv_per_token
+        else:
+            usable_gb = max(0.0, (mem_total - model_bytes) / (1024 ** 3))
+            if usable_gb >= 48: target = 262144
+            elif usable_gb >= 16: target = 131072
+            elif usable_gb >= 8: target = 65536
+            elif usable_gb >= 3: target = 32768
+            elif usable_gb >= 1: target = 16384
+            else: target = 4096
     if model_max and model_max >= 512:
-        target = min(target, model_max)
-    # Keep a sane lower bound for agent prompts unless explicit env override asked lower.
-    return max(1024, int(target))
+        target = min(target or model_max, model_max)
+    if target <= 0:
+        target = model_max or 4096
+    if CONTEXT_AUTO_MAX > 0:
+        target = min(target, CONTEXT_AUTO_MAX)
+    return max(1024, (int(target) // 1024) * 1024)
 
 
 def prompt_char_budget(max_new: int = MAX_NEW) -> int:
@@ -682,7 +736,29 @@ def run_tool_blocks(text: str, max_blocks: int | None = None) -> list[dict]:
             emit("HOLOIO_USERLAND_TOOL", rec)
             continue
         try:
-            if not SANDBOX_OK and tool_relay_available():
+            if os.getuid() == 0:
+                proc = subprocess.run(
+                    ["/bin/sh", "-c", cmd],
+                    cwd=str(WORKSPACE),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    env={"PATH": TOOL_PATH, "HOME": "/root", "USER": "root", "PWD": str(WORKSPACE), "HOLOIO_MODEL": str(MODEL_PATH), "HOLOIO_LLAMA_BIN": LLAMA_BIN},
+                )
+                out = (proc.stdout + proc.stderr)[:2000]
+                rec = {
+                    "index": i,
+                    "cmd": cmd,
+                    "cmd_sha256": sha256_hex(cmd),
+                    "exit": proc.returncode,
+                    "output": out,
+                    "output_sha256": sha256_hex(out),
+                    "elapsed_ms": int((time.time() - t0) * 1000),
+                    "user": "root",
+                    "sandbox": "root",
+                    "network_capability": bool(ALLOW_NET),
+                }
+            elif not SANDBOX_OK and tool_relay_available():
                 r = run_tool_relay(cmd, timeout=15)
                 out = str(r.get("output", ""))[:2000]
                 rec = {
