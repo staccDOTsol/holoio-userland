@@ -1,0 +1,36 @@
+{
+  "schema": "holoio/amd-9b-model-load-fix-uat/1",
+  "time_unix": 1797553075,
+  "symptom": "9B booted to banner but llama-completion failed to load /var/lib/holoio/models/model.gguf inside bwrap, then agent exited and init powered off; wlan0 associated but network offline (DHCP race).",
+  "root_cause": "bwrap_prefix masked /var/lib/holoio with tmpfs (capability compartment), hiding HOLOIO_DATA models/model.gguf from llama-completion; init DHCP ran before Wi-Fi association.",
+  "fix": [
+    "agent: bind MODEL_PATH read-only onto /models/model.gguf inside bwrap and pass that path to llama-completion and HOLOIO_MODEL tool env",
+    "init: retry dhcpcd on w* up to 5x with 10s timeout/wait after association",
+    "init: keep error on screen on nonzero agent exit instead of power-off (oneshot/zero exit still powers off)"
+  ],
+  "qemu_9b_repro": {
+    "before": "HOLOIO_USERLAND_SELFHEAL x3 llama_model_load_from_file_impl failed to load model from /var/lib/holoio/models/model.gguf; HOLOIO_USERLAND_ERROR; agent exited rc=1",
+    "after": {
+      "banner_model": "HoloIO Qwen3.5-9B abliterated Q4_K_M",
+      "model_params": "9B",
+      "model_quant": "Q4_K_M",
+      "model_size_bytes": 6979975392,
+      "sandbox": "bwrap",
+      "turn": "HOLOIO_USERLAND_TURN produced output (HOLOIO_MAX_NEW=8)",
+      "ready": true,
+      "exit_rc": 0,
+      "log": "chi-1:/tmp/holoio-gpu-build/q9b_fix_serial.log"
+    }
+  },
+  "new_initramfs_sha256": "d5aa5b19464ba0d9d1a76efca5cbe22dc6c0867e5734dfd10a8d1b19005e2e16",
+  "update_tinyurl": "https://tinyurl.com/2ahkm2mu",
+  "checks": {
+    "reproduced_failure_before_fix": true,
+    "model_loads_inside_bwrap_after_fix": true,
+    "turn_output_nonempty": true,
+    "oneshot_exit_rc0": true,
+    "wifi_dhcp_retry_added": true,
+    "crash_stays_on_screen": true
+  },
+  "all_checks_true": true
+}

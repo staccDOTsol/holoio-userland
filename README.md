@@ -17,10 +17,14 @@ Qubes + Omarchy userland for HoloIO: online-capable, all dependencies baked at g
 - Spec: [`SPEC.md`](SPEC.md)
 - Crossover evaluation + credits: [`docs/OMARCHY_QUBES_EVAL.md`](docs/OMARCHY_QUBES_EVAL.md) — `achevalier-dev/omarchy-qubes` and `jampick/omarchy-dispvm` (MIT); neither complete enough, rolling our own HoloIO userland with their best ideas.
 - First base: HoloIO Qwen3.5-0.8B abliterated v3 Q4_K_M (`HoloIO-Qwen3.5-0.8B-abliterated-v3-Q4_K_M.gguf`, `sha256 98329d11...`, abliterated by HoloIO from `Qwen/Qwen3.5-0.8B`, apache-2.0)
+- AMD Strix Halo 9B update: Qwen3.5-9B abliterated Q4_K_M (6.6GiB, sha256 `d7eb4fac9389d53fa576f64a6ff53e914a00bc7705dc354d1065887565147320`) stored on `HOLOIO_DATA/models/model.gguf` and bind-mounted read-only at `/models/model.gguf` inside bwrap; real-hardware boot + online RPC turns confirmed on ASUS ROG Flow Z13 GZ302EA (Ryzen AI MAX+ 395, Radeon 8060S); real-hardware Vulkan throughput benchmark pending
+- Online loop fix: self-loop goal switches to ONLINE when online, prompt includes `Machine status: online=true`, tool results preserved in `last_output`, receipt `offline` reflects real state, crashes stay on screen instead of powering off
 - Artifacts: Docker image + bootable GRUB ISO + initramfs + kernel + `SHA256SUMS` + E2E JSON (see Releases)
 - Agent runtime: `agent/userland_agent.py` (Python stdlib + `cryptography`, Ed25519 `holo/cairn/1` + `hr1` receipts)
 - Init: `rootfs/init` (tiny root supervisor, runs the userland agent as `ai` uid 1000, root locked, no getty)
-- GPU backends: CPU baseline ISO ships now; CUDA / ROCm / Vulkan llama.cpp backend bundles build via GitHub Actions (`gpu.yml`, `scripts/build_gpu_backend.sh`); GPU ISO variants need matching baked drivers/firmware and hardware validation (`docs/GPU.md`).
+- GPU backends: CPU baseline ISO ships now; CUDA / ROCm / Vulkan llama.cpp backend bundles build via GitHub Actions (`gpu.yml`, `scripts/build_gpu_backend.sh`); AMD Vulkan initramfs built on Alpine edge linux-lts 7.3.9-0-lts with amdgpu/gfx1151 firmware, MT7925 firmware, Mesa RADV 26.3.2, llama.cpp Vulkan and bwrap `/dev/dri` + `/dev/kfd` binds (`docs/GPU.md`); real-hardware Vulkan throughput benchmark pending
+- HoloIO graph + seller: live compute/good discovery, compute/rent 402 quote, local SOL x402-style inference seller endpoint (UAT `results/graph_buy_sell_uat.json`; no paid seller call executed yet)
+- Honest limits: real-hardware Vulkan benchmark pending; usbhid/xhci/i2c-hid keyboard modules not yet baked in init; 9B update path for AMD is a manual GRUB one-shot update (`docs/AMD_GRUB_9B_UPDATE.md` copied as `docs/AMD_9B_UPDATE.md`)
 - Multiarch + multihardware: core Linux images for amd64 and arm64 (GHCR multiarch manifest + per-arch ISOs); best-effort GitHub Actions builds for armv6, armv7, 386, ppc64le, s390x, riscv64; bootable via BIOS/UEFI GRUB ISO and QEMU/KVM, CPU-first llama.cpp with GPU/accelerator optional.
 - Bases: `bases/*.json` (abliterated-only gate); one image/ISO per base model
 - Rebuilds automatically on every push to upstream via GitHub Actions (`.github/workflows/build.yml`, `multiarch.yml`, `ci.yml`), multiarch containers on GHCR

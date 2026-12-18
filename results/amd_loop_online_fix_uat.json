@@ -1,0 +1,26 @@
+{
+  "schema": "holoio/amd-loop-online-fix-uat/1",
+  "time_unix": 1797556951,
+  "symptom": "AMD 9B agent ran 150+ turns stuck repeating connectivity checks against HoloIO RPC even though RPC calls worked (e.g. gpt-4o-mini receipt responses); goal kept saying networkless and tool results were truncated away.",
+  "fix": [
+    "agent: self-loop goal switches to ONLINE_GOAL when hw.online/ALLOW_NET; detects online recovery mid-loop",
+    "agent: prompt now includes Machine status online=true and system prompt says do not repeat successful connectivity checks",
+    "agent: last_output keeps TOOL RESULTS (exit code + 300 chars) instead of truncating them away when model output is long",
+    "agent: receipt/boot cairn offline flags use real self.offline instead of hardcoded true"
+  ],
+  "qemu_check": {
+    "banner_model": "HoloIO Qwen3.5-9B abliterated Q4_K_M",
+    "model_loads_in_bwrap": true,
+    "boot_task_turn_output": true,
+    "ready": true,
+    "log": "chi-1:/tmp/holoio-gpu-build/q9b_loop_fix_serial.log"
+  },
+  "new_initramfs_sha256": "720402a91faa4f752203a2cfb176e92fcce521e21809ccb614f071de43603212",
+  "checks": {
+    "qemu_9b_boot_task_turn": true,
+    "syntax_ok": true,
+    "tool_results_preserved": true,
+    "online_goal_override": true
+  },
+  "all_checks_true": true
+}
