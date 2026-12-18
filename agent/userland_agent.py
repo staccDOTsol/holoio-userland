@@ -61,6 +61,7 @@ SYSTEM_PROMPT = (
     "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
     "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
     "Never call https://holosol.xyz/rpc, https://rpc.holosol.xyz/ or /evm/* JSON-RPC endpoints without PAYMENT-SIGNATURE, and never run background loops or repeated polling scripts; those endpoints are x402-paywalled and no wallet keys are baked. "
+    "PI harness protocol: each self-loop action turn is exactly one line `GOAL: <ONE VERB> <target>` plus exactly one fenced ```sh block, or `STOP: <reason>`. Never ask how/what/why questions and never use curl/search to ask questions. One verb goal, max 8 steps, stop on 404 or context compaction. "
     "Keep replies short."
 )
 
@@ -70,6 +71,21 @@ PAYWALLED_RPC_RE = re.compile(
     re.I,
 )
 PAY_CRED_RE = re.compile(r"PAYMENT-SIGNATURE|X-Holosol-Session|X-Holosol-Trial", re.I)
+PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "8"))
+PI_STATE_PATH = STATE_DIR / "pi_state.json"
+PI_COGNITION_RE = re.compile(
+    r"(?:google\.[a-z.]+/search|bing\.com/search|duckduckgo\.com|search\.brave\.com|/search\?[^\n]*q=|search\?q=)"
+    r"|(?:how(?:\+|%20| |-|_)(?:to|do|can)(?:\+|%20| |-|_)(?:i(?:\+|%20| |-|_))?earn)"
+    r"|\bhow do i earn\b|\bhow to earn\b|\bwhat should i do\b|\bwhere can i earn\b|\bhow do i\b",
+    re.I,
+)
+PI_HTTP_404_RE = re.compile(
+    r"(?:HTTP(?:/\d(?:\.\d)?)?\s+404\b|\b404\s+Not\s+Found\b|returned error:\s*404\b|"
+    r"\bstatus(?:\s*code)?\s*[:=]?\s*404\b|\bcode\s*[:=]?\s*404\b|http[^\n]{0,20}\b404\b)",
+    re.I,
+)
+PI_STOP_RE = re.compile(r"(?im)^\s*(?:STOP|PI_STOP)\s*:\s*(.+?)\s*$")
+PI_GOAL_RE = re.compile(r"(?im)^\s*(?:GOAL|PI_GOAL)\s*:\s*(.+?)\s*$")
 BWRAP = pathlib.Path("/usr/bin/bwrap")
 SANDBOX_BIN = "/usr/bin/bwrap"
 ALLOW_NET = False
@@ -438,13 +454,101 @@ def run_completion(prompt: str, max_new: int = MAX_NEW, temperature: float = 0.0
     return _run(False)
 
 
-def run_tool_blocks(text: str) -> list[dict]:
+def pi_is_question(text: str) -> bool:
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t:
+        return False
+    if "?" in t:
+        return True
+    low = t.lower()
+    if re.match(r"^(?:how|what|where|why|when|who|which|should|can|could|do|does|did|is|are|will|would|may|might)\b", low):
+        return True
+    return bool(re.search(r"\b(?:how to|how do i|how can i|what should i|where can i|how i can)\b", low))
+
+
+def pi_parse_goal(raw: str) -> tuple[str | None, str]:
+    g = re.sub(r"\s+", " ", str(raw or "")).replace("`", " ").strip(" .:-*")
+    if not g:
+        return None, "empty_goal"
+    if pi_is_question(g):
+        return None, "goal_is_question"
+    words = g.split()
+    if len(words) > 12:
+        return None, "goal_too_long"
+    verb_raw = words[0]
+    verb = re.sub(r"[^A-Za-z0-9_-]", "", verb_raw).upper()
+    if not verb:
+        return None, "goal_missing_verb"
+    if verb in ("EXIT", "STOP", "QUIT", "DONE"):
+        return "EXIT", "ok"
+    if verb in ("HELP", "TELL", "EXPLAIN", "UNDERSTAND", "THINK", "WONDER", "PLAN", "QUESTION", "ASK"):
+        return None, "goal_not_an_action"
+    if len(words) < 2:
+        return None, "goal_missing_target"
+    target = " ".join(words[1:]).strip()
+    return f"{verb} {target}", "ok"
+
+
+def pi_is_cognition_command(cmd: str) -> bool:
+    c = str(cmd or "")
+    if not PI_COGNITION_RE.search(c):
+        return False
+    if re.search(r"\b(?:curl|wget|fetch|search)\b", c, re.I):
+        return True
+    # A bare literal question/URL query ("how do i earn") is also cognition, not an action.
+    return bool(re.search(r"(?:[\"'][^\"']*\?[^\"']*[\"']|\?[a-z0-9_+%.-]*=)", c, re.I)) or bool(
+        re.search(r"\bhow to earn\b|\bhow do i earn\b", c, re.I)
+    )
+
+
+def pi_is_http_404(text: str) -> bool:
+    return bool(PI_HTTP_404_RE.search(str(text or "")))
+
+
+def pi_build_prompt(goal: str | None, verb: str | None, steps: int, max_steps: int, status: str, tail: str) -> str:
+    state = (
+        f"goal={goal} verb={verb} step={steps + 1}/{max_steps}"
+        if goal
+        else f"goal=none step=1/{max_steps} (choose ONE verb goal, e.g. CLAIM x, PLAY y, or EXIT)"
+    )
+    return (
+        f"PI harness state: {state}; machine={status}.\n"
+        f"Last result: {(tail or '(none)')[:420]}\n"
+        "Reply exactly:\n"
+        "GOAL: <ONE VERB> <target>\n"
+        "```sh\n"
+        "<one concrete action>\n"
+        "```\n"
+        "or STOP: <one-line reason>. One action only. Never ask how/what questions or use curl/search to ask; pick one concrete claim/play/build/exit step or stop. Stop if 404 or no concrete action."
+    )
+
+
+def run_tool_blocks(text: str, max_blocks: int | None = None) -> list[dict]:
     results = []
     for i, match in enumerate(TOOL_RE.finditer(text)):
+        if max_blocks is not None and len(results) >= max_blocks:
+            break
         cmd = match.group(1).strip()
         if not cmd:
             continue
         t0 = time.time()
+        if pi_is_cognition_command(cmd):
+            out = "BLOCKED: curl/search-as-cognition is disabled. Do not ask 'how' or search; execute one concrete action or STOP."
+            rec = {
+                "index": i,
+                "cmd": cmd,
+                "cmd_sha256": sha256_hex(cmd),
+                "exit": -1,
+                "output": out,
+                "output_sha256": sha256_hex(out),
+                "elapsed_ms": 0,
+                "user": "ai",
+                "sandbox": "blocked_cognition",
+                "network_capability": False,
+            }
+            results.append(rec)
+            emit("HOLOIO_USERLAND_TOOL", rec)
+            continue
         if PAYWALLED_RPC_RE.search(cmd) and not PAY_CRED_RE.search(cmd):
             out = "BLOCKED: paywalled HoloIO x402 JSON-RPC requires PAYMENT-SIGNATURE, X-Holosol-Session, or X-Holosol-Trial; no wallet/session credential is baked. Do not retry this endpoint. Use free HoloIO graph/discovery endpoints instead."
             rec = {
@@ -805,7 +909,7 @@ class UserlandAgent:
         self.known_invented = now
         return new_tools
 
-    def do_turn(self, prompt: str, source: str = "boot", temperature: float = 0.0, seed: int = 1) -> dict:
+    def do_turn(self, prompt: str, source: str = "boot", temperature: float = 0.0, seed: int = 1, max_blocks: int | None = None) -> dict:
         self.turn += 1
         full = ""
         ctx_info: dict = {}
@@ -827,7 +931,7 @@ class UserlandAgent:
                 output = None
         if output is None:
             raise RuntimeError(f"model failed after compact retries: {last_err[-300:]}")
-        tools = run_tool_blocks(output)
+        tools = run_tool_blocks(output, max_blocks=max_blocks)
         invented = self.scan_invented_tools()
         out_bytes = output.encode("utf-8")
         payload = {
@@ -900,18 +1004,6 @@ class UserlandAgent:
         except Exception:
             pass
         last_output = ""
-        recent_outputs: list[str] = []
-        recent_cmds: list[list[str]] = []
-        repeat_count = 0
-        force_i = 0
-        REPEAT_TASKS = [
-            "Run `ls -la /home/ai/workspace` and then describe one file or directory you see.",
-            "Run `netcheck` and state the online result in one sentence.",
-            "Run `curl -fsSL https://rpc.holosol.xyz/v1/models?limit=1 | head -c 300` and state one model id you see.",
-            "Run `cat /home/ai/goal.md` and summarize your current goal in one sentence.",
-            "Run `files /home/ai/workspace` and pick one file to inspect next.",
-            "Run `df -h /var/lib/holoio /tmp` and report one number.",
-        ]
         human_boot = ""
         stdin_open = True
         if not ONESHOT:
@@ -950,46 +1042,76 @@ class UserlandAgent:
         if ONESHOT:
             print("HOLOIO_USERLAND_EXIT oneshot=1", flush=True)
             return 0
-        ONLINE_GOAL = (
-            "You are ONLINE and the network works. Use HoloIO graph/RPC at https://rpc.holosol.xyz and https://aichat.fyi, "
-            "earn and spend, explore and improve the machine. Do not repeat connectivity checks that already succeeded. "
-            "Take the next concrete step."
-        )
-        if self.hw.get("online") or ALLOW_NET:
-            goal = ONLINE_GOAL
+        # ------------------------------------------------------------------
+        # PI harness: tiny planner loop around the full baked canvas.
+        # - no tool whitelist (all baked + invented tools stay available)
+        # - goal must be one imperative verb phrase (never a question)
+        # - exactly one fenced action per step, max 8 steps per goal
+        # - stop on compaction, HTTP 404, blocked paywall/cognition, or STOP/EXIT
+        # ------------------------------------------------------------------
+        pi_goal: str | None = None
+        pi_verb: str | None = None
+        pi_steps = 0
+
+        def pi_save(state: str, reason: str = "", detail: str = "") -> None:
+            rec = {
+                "schema": "holoio/userland-pi/1",
+                "ts": int(time.time()),
+                "state": state,
+                "goal": pi_goal,
+                "verb": pi_verb,
+                "steps": pi_steps,
+                "max_steps": PI_MAX_STEPS,
+                "reason": reason,
+                "detail": detail[:300],
+            }
             try:
-                GOAL_PATH.write_text(goal + "\n")
+                STATE_DIR.mkdir(parents=True, exist_ok=True)
+                PI_STATE_PATH.write_text(json.dumps(rec, sort_keys=True) + "\n")
             except Exception:
                 pass
+
+        def pi_stop(reason: str, detail: str = "") -> int:
+            payload = {
+                "schema": "holoio/userland-pi/1",
+                "reason": reason,
+                "goal": pi_goal,
+                "verb": pi_verb,
+                "steps": pi_steps,
+                "max_steps": PI_MAX_STEPS,
+                "detail": detail[:300],
+                "turn": self.turn,
+                "ts": int(time.time()),
+            }
+            pi_save("stopped", reason, detail)
+            emit("HOLOIO_USERLAND_PI_STOP", payload)
+            try:
+                append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": "pi_stop", "goal": pi_goal or "", "reason": reason, "detail": detail[:300], "ts": int(time.time())})
+            except Exception:
+                pass
+            print(f"HOLOIO_USERLAND_PI_STOP reason={reason} goal={pi_goal or '-'} steps={pi_steps}/{PI_MAX_STEPS}", flush=True)
+            return 0
+
+        if self.hw.get("online") or ALLOW_NET:
+            try:
+                GOAL_PATH.write_text("PI harness online: choose one verb goal (CLAIM x / PLAY y / EXIT) and execute.\n")
+            except Exception:
+                pass
+        pi_save("ready")
         while True:
-            if repeat_count >= 4 and not ONESHOT:
-                cmd = REPEAT_TASKS[force_i % len(REPEAT_TASKS)]
-                force_i += 1
-                direct = run_tool_blocks("```sh\n" + cmd + "\n```")
-                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "force_diversify", "cmd": cmd, "recovered": True})
-                last_output = ("FORCED TASK: " + cmd + "\nTOOL RESULTS: " + " | ".join(
-                    f"$ {t.get('cmd')} => exit={t.get('exit')} {str(t.get('output',''))[:300]}" for t in direct[:2]
-                ))[:1200]
-                recent_outputs = []
-                recent_cmds = []
-                repeat_count = 0
-                continue
             if not ALLOW_NET and online_probe():
                 ALLOW_NET = True
                 self.hw["online"] = True
                 self.offline = False
-                goal = ONLINE_GOAL
-                try:
-                    GOAL_PATH.write_text(goal + "\n")
-                except Exception:
-                    pass
                 emit("HOLOIO_USERLAND_NET", {"online": True, "recovered": True})
                 try:
                     self.graph_advance()
                 except Exception:
                     pass
+            if pi_steps >= PI_MAX_STEPS:
+                return pi_stop("max_steps", f"{pi_steps}/{PI_MAX_STEPS}")
             prompt = None
-            source = "self_loop"
+            source = "pi_loop"
             turn_temperature = 0.0
             turn_seed = 1
             if stdin_open:
@@ -1010,46 +1132,93 @@ class UserlandAgent:
                 except Exception:
                     stdin_open = False
             if prompt is None:
-                tail = last_output[-650:].strip()
-                status = "online=true; network tools enabled; HoloIO RPC is reachable" if (self.hw.get("online") or ALLOW_NET) else "online=false"
-                if repeat_count > 0:
-                    task = REPEAT_TASKS[(self.turn + force_i) % len(REPEAT_TASKS)]
-                    prompt = ("STOP REPEATING. Your previous answer was rejected as a duplicate. Do not run sysinfo and do not reuse any previous command or paragraph. Machine status: " + status + ". Do this now: " + task + " Emit exactly one fenced sh block for that task and no other prose.")
-                    turn_temperature = 0.8
-                    turn_seed = (int(time.time()) % 100000) + 31 * repeat_count + force_i
-                else:
-                    prompt = ("Standing goal: " + goal + "\nMachine status: " + status + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself. Compose or invent tools if useful.")
+                tail = last_output[-420:].strip()
+                status = "online=true" if (self.hw.get("online") or ALLOW_NET) else "online=false"
+                prompt = pi_build_prompt(pi_goal, pi_verb, pi_steps, PI_MAX_STEPS, status, tail)
+                _, pre_ctx = prepare_prompt(prompt, max_new=MAX_NEW)
+                if pre_ctx.get("compacted"):
+                    return pi_stop("compacted", f"prompt {pre_ctx.get('orig_chars')}->{pre_ctx.get('sent_chars')} chars")
             try:
-                rec = self.do_turn(prompt, source=source, temperature=turn_temperature, seed=turn_seed)
+                rec = self.do_turn(prompt, source=source, temperature=turn_temperature, seed=turn_seed, max_blocks=1)
             except Exception as e:
-                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "drop_turn", "recovered": False, "error": f"{type(e).__name__}: {e}"[-300:]})
-                last_output = "Previous turn failed before producing output. Choose a simpler next step."
-                time.sleep(0.5)
-                continue
+                return pi_stop("model_failed", f"{type(e).__name__}: {e}"[-240:])
             out = str(rec.get("output", ""))
             tools = rec.get("tool_calls") or []
-            cmds_norm = [re.sub(r"\s+", " ", str(t.get("cmd", "")).strip().lower()) for t in tools if str(t.get("cmd", "")).strip()]
-            norm_out = re.sub(r"\s+", " ", out.strip().lower())
-            text_repeat = bool(norm_out) and any(norm_out == re.sub(r"\s+", " ", x.strip().lower()) or (len(norm_out) > 25 and norm_out[:80] == re.sub(r"\s+", " ", x.strip().lower())[:80]) for x in recent_outputs)
-            cmd_repeat = bool(cmds_norm) and any(cmds_norm == x for x in recent_cmds)
-            is_repeat = text_repeat or cmd_repeat
-            if is_repeat and source == "self_loop":
-                repeat_count += 1
-                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "anti_repeat", "repeat_count": repeat_count, "recovered": False, "repeat_cmd": cmds_norm[:1]})
-            else:
-                repeat_count = 0
-            recent_outputs.append(out)
-            recent_outputs = recent_outputs[-4:]
-            if cmds_norm:
-                recent_cmds.append(cmds_norm)
-                recent_cmds = recent_cmds[-4:]
+            ctx = rec.get("context") or {}
+            if ctx.get("compacted"):
+                return pi_stop("compacted", f"turn compacted {ctx.get('orig_chars')}->{ctx.get('sent_chars')} chars")
+            blocks = [m.group(1).strip() for m in TOOL_RE.finditer(out) if m.group(1).strip()]
+            prose = TOOL_RE.sub("", out)
+            prose_no_goal_stop = re.sub(r"(?im)^\s*(?:GOAL|PI_GOAL|STOP|PI_STOP)\s*:.*$", "", prose)
+            m_goal = PI_GOAL_RE.search(out)
+            m_stop = PI_STOP_RE.search(out)
+            if source != "boot_task":
+                if pi_is_question(prose_no_goal_stop):
+                    return pi_stop("question_not_action", out[:240])
+                if m_goal:
+                    new_goal, gerr = pi_parse_goal(m_goal.group(1))
+                    if not new_goal:
+                        return pi_stop("invalid_goal", f"{gerr}: {m_goal.group(1)[:120]}")
+                    if new_goal == "EXIT":
+                        pi_goal, pi_verb = "EXIT", "EXIT"
+                        return pi_stop("agent_exit", m_goal.group(1)[:160])
+                    pi_goal = new_goal
+                    pi_verb = new_goal.split(" ", 1)[0]
+                    try:
+                        GOAL_PATH.write_text("GOAL: " + pi_goal + "\n")
+                    except Exception:
+                        pass
+                if m_stop and not blocks:
+                    return pi_stop("agent_stop", m_stop.group(1)[:200])
+                if not blocks:
+                    return pi_stop("question_not_action" if pi_is_question(out) else "no_action", out[:240])
+                if len(blocks) > 1:
+                    return pi_stop("multiple_actions", f"{len(blocks)} action blocks in one turn; one action per step")
+                if not pi_goal:
+                    return pi_stop("missing_goal", "first action requires `GOAL: <ONE VERB> <target>`")
+                for t in tools:
+                    sb = str(t.get("sandbox") or "")
+                    if sb == "blocked_cognition":
+                        return pi_stop("curl_cognition", str(t.get("output") or "")[:200])
+                    if sb == "blocked":
+                        return pi_stop("paywall_blocked", str(t.get("output") or "")[:200])
+                if tools:
+                    pi_steps += 1
+                    pi_save("active")
+                    emit("HOLOIO_USERLAND_PI_STEP", {
+                        "schema": "holoio/userland-pi/1",
+                        "goal": pi_goal,
+                        "verb": pi_verb,
+                        "step": pi_steps,
+                        "max_steps": PI_MAX_STEPS,
+                        "cmd": str(tools[0].get("cmd", ""))[:200],
+                        "exit": tools[0].get("exit"),
+                        "sandbox": tools[0].get("sandbox"),
+                        "ts": int(time.time()),
+                    })
+                    for t in tools:
+                        if pi_is_http_404(str(t.get("output") or "")):
+                            return pi_stop("http_404", f"step {pi_steps}: {str(t.get('cmd',''))[:120]} -> {str(t.get('output',''))[:160]}")
+                    if pi_steps >= PI_MAX_STEPS:
+                        return pi_stop("max_steps", f"executed {pi_steps}/{PI_MAX_STEPS} steps")
             if tools:
                 extra = " | ".join(f"$ {t.get('cmd')} => exit={t.get('exit')} {str(t.get('output',''))[:300]}" for t in tools[:2])
                 last_output = ("OUTPUT: " + out[:240] + "\nTOOL RESULTS: " + extra)[:1200]
             else:
                 last_output = out[:900]
             try:
-                append_jsonl(JOURNAL_PATH, {"turn": self.turn, "source": source, "goal": goal, "output": out[:1000], "compacted": bool(rec.get("context", {}).get("compacted")), "invented_tools": len(rec.get("invented_tools") or []), "ts": int(time.time())})
+                append_jsonl(JOURNAL_PATH, {
+                    "turn": self.turn,
+                    "source": source,
+                    "goal": pi_goal or "",
+                    "verb": pi_verb,
+                    "pi_step": pi_steps,
+                    "max_steps": PI_MAX_STEPS,
+                    "output": out[:1000],
+                    "compacted": bool(ctx.get("compacted")),
+                    "invented_tools": len(rec.get("invented_tools") or []),
+                    "ts": int(time.time()),
+                })
             except Exception:
                 pass
             time.sleep(0.15)
