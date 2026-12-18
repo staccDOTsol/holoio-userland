@@ -28,7 +28,7 @@ echo "== docker build $TAG ($ISO_ARCH)"
 DOCKER_BUILDKIT=1 timeout --signal=TERM 1500 docker build --progress=plain -t "$TAG" "${ARGS[@]}" . > "$OUT/docker_build.log" 2>&1 || { echo "docker build failed/timed out"; tail -80 "$OUT/docker_build.log"; exit 1; }
 docker tag "$TAG" holoio-userland:latest
 echo "== offline container e2e (--network none)"
-docker run --rm --network none -e HOLOIO_ONESHOT=1 "$TAG" > "$OUT/e2e_container_serial.log" 2>&1 || { tail -80 "$OUT/e2e_container_serial.log"; exit 1; }
+timeout --signal=TERM 900 docker run --rm --network none -e HOLOIO_ONESHOT=1 -e HOLOIO_MAX_NEW=4 "$TAG" > "$OUT/e2e_container_serial.log" 2>&1 || { echo "container e2e failed/timed out"; tail -80 "$OUT/e2e_container_serial.log"; exit 1; }
 python3 scripts/verify_receipt.py --log "$OUT/e2e_container_serial.log" > "$OUT/receipt_verify.json"
 python3 scripts/e2e_summary.py --log "$OUT/e2e_container_serial.log" --mode container --model-sha "$MODEL_SHA256" --out "$OUT/e2e_container.json"
 echo "== export rootfs + kernel"
