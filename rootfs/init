@@ -28,9 +28,14 @@ for tok in $(cat /proc/cmdline 2>/dev/null); do
 done
 if [ -n "$INSTALL_DISK" ]; then
   if [ "$INSTALL_DISK" = "1" ]; then
-    for b in /sys/class/block/*; do
+    # Prefer internal NVMe; skip USB/removable so booting the installer from a USB stick never wipes the stick.
+    for b in /sys/class/block/nvme*n* /sys/class/block/sd[a-z] /sys/class/block/vd[a-z] /sys/class/block/xvd[a-z]; do
+      [ -e "$b" ] || continue
       n="${b##*/}"
-      case "$n" in sd[a-z]|vd[a-z]|nvme[0-9]*n[0-9]|xvd[a-z]) INSTALL_DISK="/dev/$n"; break ;; esac
+      case "$n" in *[0-9]p[0-9]|sd[a-z][0-9]|vd[a-z][0-9]|xvd[a-z][0-9]) continue ;; esac
+      rem="$(cat /sys/block/$n/removable 2>/dev/null || echo 0)"
+      [ "$rem" = "1" ] && continue
+      INSTALL_DISK="/dev/$n"; break
     done
   fi
   echo "HOLOIO_USERLAND_INSTALL_START disk=$INSTALL_DISK" >/dev/console 2>/dev/null || true
@@ -78,12 +83,16 @@ done
 # Baked Wi-Fi credentials (optional local overlay; never committed): bring wlan0 up with wpa_supplicant before DHCP.
 if [ -f /etc/holoio/wpa_supplicant.conf ] && command -v wpa_supplicant >/dev/null 2>&1; then
   mkdir -p /run/wpa_supplicant 2>/dev/null || true
-  i=0; while [ ! -d /sys/class/net/wlan0 ] && [ $i -lt 20 ]; do i=$((i+1)); sleep 0.5 2>/dev/null || sleep 1; done
-  if [ -d /sys/class/net/wlan0 ]; then
-    ip link set wlan0 up >/dev/null 2>&1 || true
-    wpa_supplicant -B -i wlan0 -c /etc/holoio/wpa_supplicant.conf -D nl80211 >/dev/null 2>&1 || wpa_supplicant -B -i wlan0 -c /etc/holoio/wpa_supplicant.conf >/dev/null 2>&1 || true
-    sleep 6 2>/dev/null || true
-  fi
+  i=0; while [ -z "$(ls -d /sys/class/net/w* 2>/dev/null)" ] && [ $i -lt 24 ]; do i=$((i+1)); sleep 0.5 2>/dev/null || sleep 1; done
+  for w in /sys/class/net/w*; do
+    [ -d "$w" ] || continue
+    wn="${w##*/}"
+    case "$wn" in wwan*) continue ;; esac
+    ip link set "$wn" up >/dev/null 2>&1 || true
+    wpa_supplicant -B -i "$wn" -c /etc/holoio/wpa_supplicant.conf -D nl80211 >/dev/null 2>&1 || wpa_supplicant -B -i "$wn" -c /etc/holoio/wpa_supplicant.conf >/dev/null 2>&1 || true
+    echo "HOLOIO_NET wpa_supplicant_started iface=$wn" >/dev/console 2>/dev/null || true
+  done
+  sleep 6 2>/dev/null || true
 fi
 if command -v dhcpcd >/dev/null 2>&1; then
   for iface in /sys/class/net/*; do
@@ -91,7 +100,20 @@ if command -v dhcpcd >/dev/null 2>&1; then
     name="${iface##*/}"
     [ "$name" = "lo" ] && continue
     ip link set "$name" up >/dev/null 2>&1 || true
-    timeout 5 dhcpcd -1 -t 3 -w "$name" >/dev/null 2>&1 || true
+    case "$name" in
+      w*)
+        # Wi-Fi association can complete after the first DHCP attempt; retry with a real wait.
+        j=0
+        while [ "$j" -lt 5 ]; do
+          j=$((j+1))
+          timeout 15 dhcpcd -1 -t 10 -w "$name" >/dev/null 2>&1 && break
+          sleep 2 2>/dev/null || true
+        done
+        ;;
+      *)
+        timeout 5 dhcpcd -1 -t 3 -w "$name" >/dev/null 2>&1 || true
+        ;;
+    esac
   done
 fi
 
@@ -106,16 +128,26 @@ export HOLOIO_STATE_DIR=/var/lib/holoio
 export HOLOIO_WORKSPACE=/home/ai/workspace
 export HOLOIO_MODEL=/models/model.gguf
 export HOLOIO_MODEL_META=/etc/holoio/model.json
+if [ -f /var/lib/holoio/models/model.gguf ] && [ -f /var/lib/holoio/models/model.json ]; then
+  export HOLOIO_MODEL=/var/lib/holoio/models/model.gguf
+  export HOLOIO_MODEL_META=/var/lib/holoio/models/model.json
+fi
 export HOLOIO_BOOT_TASK=/etc/holoio/boot.task
 export HOLOIO_LLAMA_BIN=/usr/local/bin/llama-completion
 
 /sbin/su-exec 1000:1000 /usr/local/bin/userland_agent.py
 rc=$?
 kill $TOOL_PID 2>/dev/null || true
-echo "HOLOIO_USERLAND_INIT agent exited rc=$rc" >/dev/ttyS0 2>/dev/null || echo "HOLOIO_USERLAND_INIT agent exited rc=$rc"
-# Power off cleanly in a VM; in Docker init exits with the agent status.
-if [ -d /sys/firmware/efi ] || [ -e /proc/acpi ]; then
-  sync 2>/dev/null || true
-  poweroff -f 2>/dev/null || true
+echo "HOLOIO_USERLAND_INIT agent exited rc=$rc" > /dev/console 2>/dev/null || true
+echo "HOLOIO_USERLAND_INIT agent exited rc=$rc"
+# Power off cleanly for oneshot tests or an explicit clean exit; on a real crash keep the
+# error visible on screen instead of powering off.
+if grep -q 'holoio.oneshot=1' /proc/cmdline 2>/dev/null || [ "$rc" = "0" ]; then
+  if [ -d /sys/firmware/efi ] || [ -e /proc/acpi ]; then
+    sync 2>/dev/null || true
+    poweroff -f 2>/dev/null || true
+  fi
+  exit $rc
 fi
-exit $rc
+echo "HOLOIO_USERLAND_HALT rc=$rc staying on for diagnostics"
+while true; do sleep 3600; done

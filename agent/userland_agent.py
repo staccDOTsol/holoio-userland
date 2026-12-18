@@ -38,6 +38,7 @@ ROOT = pathlib.Path("/")
 STATE_DIR = pathlib.Path(os.environ.get("HOLOIO_STATE_DIR", "/var/lib/holoio"))
 WORKSPACE = pathlib.Path(os.environ.get("HOLOIO_WORKSPACE", "/home/ai/workspace"))
 MODEL_PATH = pathlib.Path(os.environ.get("HOLOIO_MODEL", "/models/model.gguf"))
+SANDBOX_MODEL_PATH = "/models/model.gguf"
 MODEL_META = pathlib.Path(os.environ.get("HOLOIO_MODEL_META", "/etc/holoio/model.json"))
 BOOT_TASK_PATH = pathlib.Path(os.environ.get("HOLOIO_BOOT_TASK", "/etc/holoio/boot.task"))
 GOAL_PATH = pathlib.Path(os.environ.get("HOLOIO_GOAL", "/home/ai/goal.md"))
@@ -121,6 +122,10 @@ def bwrap_prefix(*, bind_workspace: bool, share_net: bool) -> list[str]:
         args += ["--dev-bind", str(nv), str(nv)]
     # Capability compartment: the model/tools cannot read the signer key or receipts.
     args += ["--tmpfs", "/var/lib/holoio"]
+    # The model itself lives on HOLOIO_DATA at /var/lib/holoio/models; expose just the
+    # model file read-only inside the compartment so llama.cpp can load it without exposing state.
+    if str(MODEL_PATH) != SANDBOX_MODEL_PATH:
+        args += ["--ro-bind", str(MODEL_PATH), SANDBOX_MODEL_PATH]
     if bind_workspace:
         args += ["--bind", str(WORKSPACE), str(WORKSPACE), "--chdir", str(WORKSPACE)]
     args += ["--unshare-all", "--die-with-parent", "--clearenv"]
@@ -392,16 +397,18 @@ def clean_completion(text: str, prompt: str) -> str:
     return out.strip()
 
 
-def run_completion(prompt: str, max_new: int = MAX_NEW) -> str:
+def run_completion(prompt: str, max_new: int = MAX_NEW, temperature: float = 0.0, seed: int = 1, repeat_penalty: float = 1.15) -> str:
     def _run(use_gpu: bool):
-        cmd = [LLAMA_BIN, "-m", str(MODEL_PATH)]
+        model_arg = SANDBOX_MODEL_PATH if SANDBOX_OK else str(MODEL_PATH)
+        cmd = [LLAMA_BIN, "-m", model_arg]
         if use_gpu:
             cmd += ["--gpu-layers", "99", "--fit", "on"]
         cmd += [
             "-p", prompt,
             "-n", str(max_new),
-            "--temp", "0",
-            "--seed", "1",
+            "--temp", str(float(temperature)),
+            "--seed", str(int(seed)),
+            "--repeat-penalty", str(float(repeat_penalty)),
             "-c", str(CONTEXT_TOKENS),
             "-t", str(THREADS),
             "--no-display-prompt",
@@ -458,7 +465,7 @@ def run_tool_blocks(text: str) -> list[dict]:
                     capture_output=True,
                     text=True,
                     timeout=15,
-                    env={"PATH": TOOL_PATH, "HOME": "/home/ai", "PWD": str(WORKSPACE), "HOLOIO_MODEL": str(MODEL_PATH), "HOLOIO_LLAMA_BIN": LLAMA_BIN},
+                    env={"PATH": TOOL_PATH, "HOME": "/home/ai", "PWD": str(WORKSPACE), "HOLOIO_MODEL": (SANDBOX_MODEL_PATH if SANDBOX_OK else str(MODEL_PATH)), "HOLOIO_LLAMA_BIN": LLAMA_BIN},
                 )
                 out = (proc.stdout + proc.stderr)[:2000]
                 rec = {
@@ -733,6 +740,10 @@ class UserlandAgent:
             "boot_id": self.boot_id,
             "model": self.meta.get("base"),
             "model_sha256": self.meta.get("sha256"),
+            "model_params": self.meta.get("params"),
+            "model_quant": self.meta.get("quant"),
+            "model_strength": self.meta.get("strength"),
+            "model_size_bytes": self.meta.get("size_bytes"),
             "abliterated": True,
             "offline": not bool(hw.get("online")),
             "online_checked": True,
@@ -769,7 +780,7 @@ class UserlandAgent:
         self.known_invented = now
         return new_tools
 
-    def do_turn(self, prompt: str, source: str = "boot") -> dict:
+    def do_turn(self, prompt: str, source: str = "boot", temperature: float = 0.0, seed: int = 1) -> dict:
         self.turn += 1
         full = ""
         ctx_info: dict = {}
@@ -781,7 +792,7 @@ class UserlandAgent:
             if i == 0 and ctx_info.get("compacted"):
                 emit("HOLOIO_USERLAND_CONTEXT_COMPACT", {"turn": self.turn, **ctx_info})
             try:
-                output = run_completion(full, max_new=MAX_NEW)
+                output = run_completion(full, max_new=MAX_NEW, temperature=temperature, seed=seed)
                 if i > 0:
                     emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "compacted_retry", "attempt": i + 1, "recovered": True, **ctx_info})
                 break
@@ -863,6 +874,8 @@ class UserlandAgent:
         except Exception:
             pass
         last_output = ""
+        recent_outputs: list[str] = []
+        repeat_count = 0
         human_boot = ""
         stdin_open = True
         if not ONESHOT:
@@ -904,6 +917,8 @@ class UserlandAgent:
         while True:
             prompt = None
             source = "self_loop"
+            turn_temperature = 0.0
+            turn_seed = 1
             if stdin_open:
                 try:
                     r, _, _ = select.select([sys.stdin], [], [], 0)
@@ -923,15 +938,29 @@ class UserlandAgent:
                     stdin_open = False
             if prompt is None:
                 tail = last_output[-650:].strip()
-                prompt = ("Standing goal: " + goal + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself. Compose or invent tools if useful.")
+                if repeat_count > 0:
+                    prompt = "STOP REPEATING. Your previous answer was rejected as a duplicate. Do not reuse that sentence or paraphrase it. Emit exactly one fenced sh code block that runs one useful inspection command (for example: ```sh\nsysinfo\n```) and no other prose."
+                    turn_temperature = 0.65
+                    turn_seed = (int(time.time()) % 100000) + 7
+                else:
+                    prompt = ("Standing goal: " + goal + "\nYour previous output (feed it back as input and steer yourself): " + (tail or "(none yet)") + "\nTake the next concrete step toward the goal. Reply in one short sentence, or emit one fenced sh block to act on the machine. Do not repeat yourself. Compose or invent tools if useful.")
             try:
-                rec = self.do_turn(prompt, source=source)
+                rec = self.do_turn(prompt, source=source, temperature=turn_temperature, seed=turn_seed)
             except Exception as e:
                 emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "drop_turn", "recovered": False, "error": f"{type(e).__name__}: {e}"[-300:]})
                 last_output = "Previous turn failed before producing output. Choose a simpler next step."
                 time.sleep(0.5)
                 continue
             out = str(rec.get("output", ""))
+            norm_out = re.sub(r"\s+", " ", out.strip().lower())
+            is_repeat = bool(norm_out) and any(norm_out == re.sub(r"\s+", " ", x.strip().lower()) or (len(norm_out) > 25 and norm_out[:80] == re.sub(r"\s+", " ", x.strip().lower())[:80]) for x in recent_outputs)
+            if is_repeat and source == "self_loop":
+                repeat_count += 1
+                emit("HOLOIO_USERLAND_SELFHEAL", {"turn": self.turn, "strategy": "anti_repeat", "repeat_count": repeat_count, "recovered": False})
+            else:
+                repeat_count = 0
+            recent_outputs.append(out)
+            recent_outputs = recent_outputs[-4:]
             tools = rec.get("tool_calls") or []
             if tools:
                 extra = " | ".join(f"$ {t.get('cmd')} => {str(t.get('output',''))[:240]}" for t in tools[:2])

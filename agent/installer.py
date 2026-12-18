@@ -46,8 +46,8 @@ def part_names(disk: str) -> tuple[str, str]:
     return disk + "1", disk + "2"
 
 
-def find_source_iso() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
-    """Find mounted source ISO/USB and return (mountpoint, kernel, initramfs)."""
+def find_source_iso() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path | None, pathlib.Path | None]:
+    """Find mounted source ISO/USB and return (mountpoint, kernel, initramfs, optional model, optional model.json)."""
     candidates: list[str] = []
     for tool in (["blkid", "-t", "TYPE=iso9660", "-o", "device"], ["blkid", "-o", "device", "-t", "TYPE=iso9660"]):
         try:
@@ -71,30 +71,36 @@ def find_source_iso() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
             k = mp / kname
             i = mp / iname
             if k.exists() and i.exists():
-                return mp, k, i
+                m = mp / "holoio/model.gguf"
+                meta = mp / "holoio/model.json"
+                return mp, k, i, (m if m.exists() else None), (meta if meta.exists() else None)
         subprocess.run(["umount", str(mp)], capture_output=True, text=True, timeout=15)
     raise RuntimeError("source boot media not found (need /boot/vmlinuz-virt and initramfs.cpio.gz on mounted ISO/USB)")
 
 
-def find_local_boot_source_copy() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
-    """Copy kernel+initramfs from a local /holoio or /boot partition into /tmp before wiping target disk."""
+def find_local_boot_source_copy(target_disk: str = "") -> tuple[pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path | None, pathlib.Path | None]:
+    """Copy kernel+initramfs (+ optional model) from a local /holoio or /boot partition into /tmp before wiping target disk. Prefer non-target partitions; allow target only as fallback (same-disk initial install)."""
     dest = pathlib.Path("/tmp/holoio-install-src")
     dest.mkdir(parents=True, exist_ok=True)
     mp = pathlib.Path("/mnt/holoio-local-src")
     mp.mkdir(parents=True, exist_ok=True)
-    devs: list[str] = []
+    tgt_prefix = target_disk + ("p" if target_disk and target_disk[-1].isdigit() else "")
+    other: list[str] = []
+    target: list[str] = []
     try:
         p = subprocess.run(["blkid", "-L", "HOLOIOBOOT"], capture_output=True, text=True, timeout=5)
         if p.returncode == 0 and p.stdout.strip():
-            devs.append(p.stdout.strip().splitlines()[0].strip())
+            dev = p.stdout.strip().splitlines()[0].strip()
+            (target if tgt_prefix and dev.startswith(tgt_prefix) else other).append(dev)
     except Exception:
         pass
     for entry in sorted(pathlib.Path("/sys/class/block").glob("*")):
         n = entry.name
         if re.match(r"^(sd[a-z]+\d+|vd[a-z]+\d+|nvme\d+n\d+p\d+|xvd[a-z]+\d+|mmcblk\d+p\d+)$", n):
-            devs.append("/dev/" + n)
+            dev = "/dev/" + n
+            (target if tgt_prefix and dev.startswith(tgt_prefix) else other).append(dev)
     seen = set()
-    for dev in devs:
+    for dev in other + target:
         if dev in seen or not os.path.exists(dev):
             continue
         seen.add(dev)
@@ -116,7 +122,17 @@ def find_local_boot_source_copy() -> tuple[pathlib.Path, pathlib.Path, pathlib.P
                     ic = dest / "initramfs.cpio.gz"
                     shutil.copy2(k, kc)
                     shutil.copy2(i, ic)
-                    return dest, kc, ic
+                    mc = dest / "model.gguf"
+                    metac = dest / "model.json"
+                    for cand in (mp / "holoio/model.gguf", mp / "model.gguf"):
+                        if cand.exists():
+                            shutil.copy2(cand, mc)
+                            break
+                    for cand in (mp / "holoio/model.json", mp / "model.json"):
+                        if cand.exists():
+                            shutil.copy2(cand, metac)
+                            break
+                    return dest, kc, ic, (mc if mc.exists() else None), (metac if metac.exists() else None)
         finally:
             subprocess.run(["umount", str(mp)], capture_output=True, text=True, timeout=15)
     raise RuntimeError("source boot media not found (tried ISO/USB and local /holoio or /boot partitions)")
@@ -145,10 +161,18 @@ def main() -> int:
     esp, rootp = part_names(disk)
     result = {"schema": "holoio/userland-install/1", "disk": disk, "esp": esp, "root": rootp, "started_unix": int(time.time())}
     try:
-        src_mp, kernel, initramfs = find_source_iso()
+        src_mp, kernel, initramfs, src_model, src_meta = find_source_iso()
     except Exception:
-        src_mp, kernel, initramfs = find_local_boot_source_copy()
+        src_mp, kernel, initramfs, src_model, src_meta = find_local_boot_source_copy(disk)
     result["source"] = {"kernel": sha256_file(kernel), "initramfs": sha256_file(initramfs)}
+    model_meta_obj = None
+    if src_meta and src_meta.exists():
+        try:
+            model_meta_obj = json.loads(src_meta.read_text())
+            if model_meta_obj.get("abliterated") is not True:
+                raise RuntimeError("abliterated-only gate: source model.json must declare abliterated=true")
+        except Exception as e:
+            raise RuntimeError(f"invalid source model.json: {e}")
     result["steps"] = []
     # Wipe and partition GPT: ESP 1.5GiB + HOLOIO_DATA rest.
     run(["umount", esp], check=False)
@@ -180,20 +204,19 @@ def main() -> int:
         (esp_mp / "EFI" / "BOOT").mkdir(parents=True, exist_ok=True)
         shutil.copy2(kernel, esp_mp / "boot" / "vmlinuz-virt")
         shutil.copy2(initramfs, esp_mp / "boot" / "initramfs.cpio.gz")
-        grub_cfg = """set timeout=2
-set default=0
-set timeout_style=menu
-search --no-floppy --label --set=root HOLOIO_ESP
-menuentry "HoloIO Userland" {
-  search --no-floppy --label --set=root HOLOIO_ESP
-  echo Loading HoloIO kernel...
-  linux /boot/vmlinuz-virt console=tty0 loglevel=7 ignore_loglevel
-  echo Loading HoloIO initramfs...
-  initrd /boot/initramfs.cpio.gz
-  echo Booting HoloIO...
-}
-"""
+        model_label = "HoloIO Userland"
+        if model_meta_obj:
+            model_label = "HoloIO Userland - " + str(model_meta_obj.get("base") or "model") + " (" + str(model_meta_obj.get("params") or "?") + " " + str(model_meta_obj.get("quant") or "?") + " abliterated)"
+        model_label = model_label.replace('"', "")
+        grub_cfg = "set timeout=2\nset default=0\nset timeout_style=menu\nsearch --no-floppy --label --set=root HOLOIO_ESP\nmenuentry \"" + model_label + "\" {\n  search --no-floppy --label --set=root HOLOIO_ESP\n  echo Loading HoloIO kernel...\n  linux /boot/vmlinuz-virt console=tty0 loglevel=7 ignore_loglevel\n  echo Loading HoloIO initramfs...\n  initrd /boot/initramfs.cpio.gz\n  echo Booting HoloIO...\n}\n"
         (esp_mp / "boot" / "grub" / "grub.cfg").write_text(grub_cfg)
+        if src_model and src_model.exists():
+            models_dir = root_mp / "models"
+            models_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_model, models_dir / "model.gguf")
+            if src_meta and src_meta.exists():
+                shutil.copy2(src_meta, models_dir / "model.json")
+            result["model"] = {"file": "models/model.gguf", "sha256": sha256_file(models_dir / "model.gguf"), "size_bytes": (models_dir / "model.gguf").stat().st_size, "meta": model_meta_obj}
         # Standalone GRUB x86_64-efi executable with embedded config; no NVRAM needed.
         run([
             "grub-mkstandalone", "-O", "x86_64-efi",
