@@ -19,7 +19,7 @@ ARG MODEL_SHA256=98329d119591b3932b8f7095e28be423690fd2c5e3c7a225d6a208747fc0e99
 RUN apk add --no-cache curl ca-certificates \
  && mkdir -p /models \
  && ok=0 && for i in 1 2 3 4 5; do \
-      if curl -L --fail --retry 5 --retry-all-errors --connect-timeout 15 --max-time 1800 --speed-time 60 --speed-limit 10240 -sS -o /models/model.gguf "$MODEL_URL" \
+      if curl -4 --http1.1 -L --fail --retry 5 --retry-all-errors --connect-timeout 15 --max-time 900 --speed-time 30 --speed-limit 102400 -sS -o /models/model.gguf "$MODEL_URL" \
          && echo "${MODEL_SHA256}  /models/model.gguf" | sha256sum -c -; then ok=1; break; fi; \
       rm -f /models/model.gguf; sleep 5; \
     done && [ "$ok" = "1" ]
