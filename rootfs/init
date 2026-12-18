@@ -187,6 +187,23 @@ fi
 export HOME=/home/ai
 export HOLOIO_STATE_DIR=/var/lib/holoio
 export HOLOIO_WORKSPACE=/home/ai/workspace
+# Models larger than 4GiB ship as <4GiB newc-cpio parts (cpio newc has 32-bit sizes).
+# Reassemble in RAMfs unless an installed HOLOIO_DATA model already exists; drop parts either way.
+if ls /models/model.gguf.part-* >/dev/null 2>&1; then
+  if [ -f /var/lib/holoio/models/model.gguf ]; then
+    echo "HOLOIO_MODEL_ASSEMBLE skip_external_model_present"
+    rm -f /models/model.gguf.part-* 2>/dev/null || true
+  else
+    echo "HOLOIO_MODEL_ASSEMBLE start parts=$(ls /models/model.gguf.part-* 2>/dev/null | wc -l)"
+    if cat /models/model.gguf.part-* > /models/model.gguf; then
+      chmod 644 /models/model.gguf 2>/dev/null || true
+      rm -f /models/model.gguf.part-* 2>/dev/null || true
+      echo "HOLOIO_MODEL_ASSEMBLE done bytes=$(wc -c < /models/model.gguf 2>/dev/null)"
+    else
+      echo "HOLOIO_MODEL_ASSEMBLE fail"
+    fi
+  fi
+fi
 export HOLOIO_MODEL=/models/model.gguf
 export HOLOIO_MODEL_META=/etc/holoio/model.json
 if [ -f /var/lib/holoio/models/model.gguf ] && [ -f /var/lib/holoio/models/model.json ]; then

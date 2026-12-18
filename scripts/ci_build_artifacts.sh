@@ -39,9 +39,26 @@ docker export "$CID" | tar -C "$OUT/rootfs" -xf -
 docker rm "$CID" >/dev/null 2>&1 || true
 docker rmi "$TAG" holoio-userland:latest >/dev/null 2>&1 || true
 docker builder prune -af >/dev/null 2>&1 || true
+[ -f "$OUT/rootfs/models/model.gguf" ] || { echo "exported rootfs missing /models/model.gguf"; exit 1; }
+GOT_MODEL_SIZE="$(stat -c %s "$OUT/rootfs/models/model.gguf")"
+[ "$GOT_MODEL_SIZE" = "$MODEL_SIZE" ] || { echo "exported model size mismatch: got=$GOT_MODEL_SIZE want=$MODEL_SIZE"; exit 1; }
+# cpio newc stores file sizes in 32 bits; split models >3.8GB into chunks that rootfs/init reassembles.
+if [ "$GOT_MODEL_SIZE" -gt 3800000000 ]; then
+  echo "== split >4GiB model for newc cpio ($GOT_MODEL_SIZE bytes)"
+  rm -f "$OUT/rootfs/models/model.gguf.part-"*
+  split -b 3500000000 -d -a 3 "$OUT/rootfs/models/model.gguf" "$OUT/rootfs/models/model.gguf.part-"
+  rm -f "$OUT/rootfs/models/model.gguf"
+fi
+BIG_FILE="$(find "$OUT/rootfs" -type f -size +3800M -print -quit)"
+[ -z "$BIG_FILE" ] || { echo "file too large for newc cpio: $BIG_FILE"; exit 1; }
 docker run --rm alpine:3.20 sh -c 'apk add --no-cache linux-virt >/dev/null 2>&1; cat /boot/vmlinuz-virt' > "$OUT/vmlinuz-virt"
 echo "== initramfs + rootfs tar"
 (cd "$OUT/rootfs" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -1 -c > "$OUT/initramfs-holoio-userland.cpio.gz")
+if [ "$GOT_MODEL_SIZE" -gt 3800000000 ]; then
+  gzip -dc "$OUT/initramfs-holoio-userland.cpio.gz" | cpio -it 2>/dev/null | grep -qE '(^|/)models/model\.gguf\.part-000$' || { echo "initramfs missing split model parts"; exit 1; }
+else
+  gzip -dc "$OUT/initramfs-holoio-userland.cpio.gz" | cpio -it 2>/dev/null | grep -qE '(^|/)models/model\.gguf$' || { echo "initramfs missing model.gguf"; exit 1; }
+fi
 tar -C "$OUT/rootfs" -czf "$OUT/rootfs.tar.gz" .
 cp "$OUT/rootfs/etc/holoio/model.json" "$OUT/model.json"
 rm -rf "$OUT/rootfs"
