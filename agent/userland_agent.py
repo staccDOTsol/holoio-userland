@@ -19,6 +19,7 @@ import platform
 import re
 import select
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -47,7 +48,10 @@ LLAMA_BIN = os.environ.get("HOLOIO_LLAMA_BIN", "/usr/local/bin/llama-completion"
 MAX_NEW = int(os.environ.get("HOLOIO_MAX_NEW", "180"))
 THREADS = int(os.environ.get("HOLOIO_THREADS", str(min(4, os.cpu_count() or 1))))
 ONESHOT = os.environ.get("HOLOIO_ONESHOT", "") in ("1", "true", "yes")
+# Auto-sized at boot by detect_context_tokens() from the model's GGUF context_length and machine memory.
+# HOLOIO_CONTEXT_TOKENS overrides explicitly; 1024 is only the pre-detect/QEMU-constrained fallback.
 CONTEXT_TOKENS = int(os.environ.get("HOLOIO_CONTEXT_TOKENS", "1024"))
+CONTEXT_AUTO_MAX = int(os.environ.get("HOLOIO_CONTEXT_MAX_TOKENS", "32768"))
 CONTEXT_SAFETY_TOKENS = 48
 TOOLS_DIR = pathlib.Path(os.environ.get("HOLOIO_TOOLS_DIR", "/opt/holoio/tools"))
 INVENTED_TOOLS_DIR = WORKSPACE / "tools"
@@ -60,6 +64,7 @@ SYSTEM_PROMPT = (
     "Run POSIX sh in /home/ai/workspace via fenced ```sh blocks. "
     "Invent new tools by writing executable scripts under /home/ai/workspace/tools/ and calling them in later blocks; when online you may fetch more with fetch or curl. "
     "When Machine status says online=true, network access is working; do not repeat connectivity checks. After a tool succeeds, use the result and take the next step. "
+    "No sudo/root/apt-get/apk: the baked initramfs has no package manager; use baked tools and write scripts under /home/ai/workspace/tools (shared read-write). "
     "Never call https://holosol.xyz/rpc, https://rpc.holosol.xyz/ or /evm/* JSON-RPC endpoints without PAYMENT-SIGNATURE, and never run background loops or repeated polling scripts; those endpoints are x402-paywalled and no wallet keys are baked. "
     "PI harness protocol: each self-loop action turn is exactly one line `GOAL: <ONE VERB> <target>` plus exactly one fenced ```sh block, or `STOP: <reason>`. Never ask how/what/why questions and never use curl/search to ask questions. One verb goal, max 8 steps; on 404/compaction/stop the round ends and a fresh goal starts automatically. Keep working 24/7. "
     "Keep replies short."
@@ -75,6 +80,11 @@ PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "8"))
 PI_RESET_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_DELAY_S", "2"))
 PI_RESET_MAX_DELAY_S = float(os.environ.get("HOLOIO_PI_RESET_MAX_DELAY_S", "60"))
 PI_STATE_PATH = STATE_DIR / "pi_state.json"
+PKG_ROOT_RE = re.compile(
+    r"(?:^|[;&|]\s*)(?:sudo\s+|doas\s+)?(?:apt-get|apt|apk|dnf|yum|pacman|zypper)\s+(?:update|upgrade|install|add|remove|del)\b"
+    r"|(?:^|[;&|]\s*)(?:sudo|doas|su)\s+",
+    re.I,
+)
 PI_COGNITION_RE = re.compile(
     r"(?:google\.[a-z.]+/search|bing\.com/search|duckduckgo\.com|search\.brave\.com|/search\?[^\n]*q=|search\?q=)"
     r"|(?:how(?:\+|%20| |-|_)(?:to|do|can)(?:\+|%20| |-|_)(?:i(?:\+|%20| |-|_))?earn)"
@@ -344,6 +354,114 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(text.encode("utf-8")) + 2) // 3)
 
 
+def gguf_context_length(path: str | pathlib.Path) -> int | None:
+    """Read GGUF metadata context_length without loading the model (pure header parser)."""
+    try:
+        p = pathlib.Path(path)
+        with p.open("rb") as f:
+            if f.read(4) != b"GGUF":
+                return None
+            version = struct.unpack("<I", f.read(4))[0]
+            if version < 2:
+                return None
+            f.read(8)  # tensor_count
+            n_kv = struct.unpack("<Q", f.read(8))[0]
+            if n_kv > 200_000:
+                return None
+
+            def read_str() -> str:
+                n = struct.unpack("<Q", f.read(8))[0]
+                if n > 2_000_000:
+                    raise ValueError("string too large")
+                return f.read(n).decode("utf-8", "replace")
+
+            scalar_fmt = {0: ("<B", 1), 1: ("<b", 1), 2: ("<H", 2), 3: ("<h", 2), 4: ("<I", 4), 5: ("<i", 4), 6: ("<f", 4), 7: ("<?", 1), 10: ("<Q", 8), 11: ("<q", 8), 12: ("<d", 8)}
+
+            def read_val(t: int, want: bool = False):
+                if t in scalar_fmt:
+                    fmt, sz = scalar_fmt[t]
+                    raw = f.read(sz)
+                    if len(raw) != sz:
+                        raise ValueError("short scalar")
+                    return struct.unpack(fmt, raw)[0] if want else None
+                if t == 8:
+                    val = read_str()
+                    return val if want else None
+                if t == 9:
+                    et = struct.unpack("<I", f.read(4))[0]
+                    n = struct.unpack("<Q", f.read(8))[0]
+                    if n > 5_000_000:
+                        raise ValueError("array too large")
+                    for _ in range(n):
+                        read_val(et, False)
+                    return None
+                raise ValueError(f"bad gguf type {t}")
+
+            found: dict[str, int] = {}
+            for _ in range(n_kv):
+                key = read_str()
+                t = struct.unpack("<I", f.read(4))[0]
+                want = key.endswith(".context_length") or key in ("context_length", "n_ctx_train")
+                if want and t in (0, 1, 2, 3, 4, 5, 10, 11):
+                    val = read_val(t, True)
+                    if isinstance(val, int) and val > 0:
+                        found[key] = val
+                else:
+                    read_val(t, False)
+            if not found:
+                return None
+            return max(found.values())
+    except Exception:
+        return None
+
+
+def detect_context_tokens(model_path: pathlib.Path | None = None, meminfo_text: str | None = None) -> int:
+    """Choose n_ctx from the model's real GGUF context window and available machine RAM."""
+    env = os.environ.get("HOLOIO_CONTEXT_TOKENS", "").strip()
+    if env.isdigit() and int(env) >= 512:
+        return int(env)
+    mp = model_path or MODEL_PATH
+    model_bytes = 0
+    try:
+        model_bytes = pathlib.Path(mp).stat().st_size
+    except Exception:
+        pass
+    mem_total = 0
+    try:
+        text = meminfo_text if meminfo_text is not None else pathlib.Path("/proc/meminfo").read_text()
+        for line in text.splitlines():
+            if line.startswith("MemTotal:"):
+                mem_total = int(line.split()[1]) * 1024
+                break
+    except Exception:
+        pass
+    usable_gb = max(0.0, (mem_total - model_bytes) / (1024 ** 3)) if mem_total > 0 else 0.0
+    if usable_gb >= 48:
+        target = 32768
+    elif usable_gb >= 16:
+        target = 16384
+    elif usable_gb >= 8:
+        target = 8192
+    elif usable_gb >= 3:
+        target = 4096
+    elif usable_gb >= 1:
+        target = 2048
+    else:
+        target = 1024
+    target = min(target, max(1024, CONTEXT_AUTO_MAX))
+    model_max = gguf_context_length(mp)
+    if model_max is None:
+        try:
+            meta = json.loads(MODEL_META.read_text())
+            model_max = int(meta.get("context_length") or meta.get("context_window") or meta.get("max_context") or 0) or None
+        except Exception:
+            model_max = None
+    if model_max and model_max >= 512:
+        target = min(target, model_max)
+    # Keep a sane lower bound for agent prompts unless explicit env override asked lower.
+    return max(1024, int(target))
+
+
 def prompt_char_budget(max_new: int = MAX_NEW) -> int:
     budget_tokens = max(256, CONTEXT_TOKENS - max_new - CONTEXT_SAFETY_TOKENS)
     overhead = estimate_tokens(SYSTEM_PROMPT) + 24
@@ -534,6 +652,23 @@ def run_tool_blocks(text: str, max_blocks: int | None = None) -> list[dict]:
         if not cmd:
             continue
         t0 = time.time()
+        if PKG_ROOT_RE.search(cmd):
+            out = "BLOCKED: no sudo/root/package manager in HoloIO Userland (read-only baked initramfs, no apt-get/apk install). Use baked tools and write scripts in /home/ai/workspace/tools (shared rw)."
+            rec = {
+                "index": i,
+                "cmd": cmd,
+                "cmd_sha256": sha256_hex(cmd),
+                "exit": -1,
+                "output": out,
+                "output_sha256": sha256_hex(out),
+                "elapsed_ms": 0,
+                "user": "ai",
+                "sandbox": "blocked_pkg",
+                "network_capability": False,
+            }
+            results.append(rec)
+            emit("HOLOIO_USERLAND_TOOL", rec)
+            continue
         if pi_is_cognition_command(cmd):
             out = "BLOCKED: curl/search-as-cognition is disabled. Do not ask 'how' or search; execute one concrete action or STOP."
             rec = {
@@ -796,7 +931,7 @@ def start_seller_server(agent) -> tuple[str, int]:
 
 class UserlandAgent:
     def __init__(self) -> None:
-        global ALLOW_NET, SANDBOX_OK
+        global ALLOW_NET, SANDBOX_OK, CONTEXT_TOKENS
         self.meta = load_model_meta()
         self.key = load_or_create_key()
         self.boot_id = uuid.uuid4().hex
@@ -805,6 +940,10 @@ class UserlandAgent:
         self.default_tools = list_executables(TOOLS_DIR)
         self.known_invented = set(list_executables(INVENTED_TOOLS_DIR))
         self.hw = hardware_probe()
+        try:
+            CONTEXT_TOKENS = detect_context_tokens()
+        except Exception:
+            pass
         self.offline = not bool(self.hw.get("online"))
         ALLOW_NET = bool(self.hw.get("online"))
         SANDBOX_OK = sandbox_probe()
@@ -892,6 +1031,7 @@ class UserlandAgent:
             "gpus": hw.get("gpus"),
             "default_tools": len(self.default_tools),
             "invented_tools": len(self.known_invented),
+            "context_tokens": CONTEXT_TOKENS,
         }
         emit("HOLOIO_USERLAND_BANNER", banner)
         return banner

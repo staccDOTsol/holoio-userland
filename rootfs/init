@@ -56,9 +56,13 @@ chown 1002:1002 /run/holoio 2>/dev/null || chmod 777 /run/holoio 2>/dev/null || 
 mkdir -p /dev /proc /sys /dev/pts 2>/dev/null || true
 mkdir -p /home/ai/.toolhome /home/aitools
 chown -R 1000:1000 /var/lib/holoio /home/ai 2>/dev/null || true
-chown -R 1002:1002 /home/ai/workspace /home/aitools /home/ai/.toolhome 2>/dev/null || true
+# Workspace is shared rw between agent (uid 1000) and tools compartment (uid 1002):
+# owner ai:aitools + setgid group rw so both can write/invent tools; signer/state stays 700 uid 1000.
+chown -R 1000:1002 /home/ai/workspace /home/aitools /home/ai/.toolhome 2>/dev/null || true
+chmod -R u+rwX,g+rwX,o-rwx /home/ai/workspace /home/aitools 2>/dev/null || true
+chmod 2775 /home/ai/workspace /home/ai/workspace/tools 2>/dev/null || true
+chown 1002:1002 /home/ai/.toolhome 2>/dev/null || true
 chmod 700 /var/lib/holoio /home/ai/.toolhome 2>/dev/null || true
-chmod 755 /home/ai/workspace 2>/dev/null || true
 # Persistent state/workspace on installed disk (ext4 label HOLOIO_DATA), if present.
 STATE_DEV=""
 if command -v blkid >/dev/null 2>&1; then
@@ -69,7 +73,10 @@ if [ -n "$STATE_DEV" ]; then
     mkdir -p /var/lib/holoio/workspace/tools 2>/dev/null || true
     mount --bind /var/lib/holoio/workspace /home/ai/workspace 2>/dev/null || true
     chown -R 1000:1000 /var/lib/holoio 2>/dev/null || true
-    chown -R 1002:1002 /var/lib/holoio/workspace 2>/dev/null || true
+    chown -R 1000:1002 /var/lib/holoio/workspace 2>/dev/null || true
+    chmod -R u+rwX,g+rwX,o-rwx /var/lib/holoio/workspace 2>/dev/null || true
+    chmod 2775 /var/lib/holoio/workspace /var/lib/holoio/workspace/tools 2>/dev/null || true
+    chown 1002:1002 /home/ai/.toolhome 2>/dev/null || true
     chmod 700 /var/lib/holoio 2>/dev/null || true
   fi
 fi
