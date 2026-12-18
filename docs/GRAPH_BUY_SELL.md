@@ -7,13 +7,13 @@ Baked into HoloIO Userland (`agent/userland_agent.py`) so an online ISO can adva
   - `GET https://rpc.holosol.xyz/holoio/v1/compute/good?duration=hour&capability=gpu&task=inference&model=HoloIO%20Qwen3.5-0.8B%20abliterated%20v3`
   - `POST https://rpc.holosol.xyz/holoio/v1/compute/rent` with `{duration:"hour", capability:["gpu"], task:"inference", min_vram_gb:8, model:"HoloIO Qwen3.5-0.8B abliterated v3", prompt:...}`
 - Records discovery + x402 rent challenge (`accepts`, `passthru`, `prepaid_alternative`) in `/var/lib/holoio/graph.json` and emits `HOLOIO_USERLAND_GRAPH`.
-- Optional `X402_PAYMENT_SIGNATURE` / `PAYMENT_SIGNATURE` env is forwarded on rent when supplied. No wallet keys are baked by default.
+- Optional `X402_PAYMENT_SIGNATURE` / `PAYMENT_SIGNATURE` env is forwarded on rent when supplied. A Solana wallet is baked (/etc/holoio/wallet.json, materialized at /var/lib/holoio/wallet.json root-600; public test keypair committed in repo — rotate before funding).
 
 ## Sell own local inference
 - Non-oneshot boots start a baked OpenAI-compatible inference seller on `0.0.0.0:8080` (`HOLOIO_SELL_PORT` override):
   - `GET /health`, `GET /v1/models`
   - `POST /v1/chat/completions`
-- Payment: returns HTTP 402 with an x402-v2 style offer to pay SOL to the agent's Ed25519 public key (base58 Solana address, derived from the agent-generated key; no wallet keys baked). `X-Holio-Payment` / `PAYMENT-SIGNATURE` / `X-Payment` header carries the Solana transaction signature.
+- Payment: returns HTTP 402 with an x402-v2 style offer to pay SOL to the agent's Ed25519 public key (base58 Solana address; wallet address in banner and /var/lib/holoio/wallet.pubkey, key /var/lib/holoio/wallet.json). `X-Holio-Payment` / `PAYMENT-SIGNATURE` / `X-Payment` header carries the Solana transaction signature.
 - Verification: Solana JSON-RPC `getTransaction`; requires successful tx, recipient (agent address) in account keys, and post-minus-pre balance delta >= `HOLOIO_SELL_PRICE_LAMPORTS` (default 100000 lamports). Replay-protected via in-memory seen set + `/var/lib/holoio/seller_payments.jsonl`.
 - On verified payment, runs the baked HoloIO abliterated model via llama.cpp under the model lock and returns an OpenAI-compatible completion with a signed `hr1` receipt (`kind:"userland.sell"`, payment signature bound into receipt).
 
