@@ -72,6 +72,7 @@ PAYWALLED_RPC_RE = re.compile(
 )
 PAY_CRED_RE = re.compile(r"PAYMENT-SIGNATURE|X-Holosol-Session|X-Holosol-Trial", re.I)
 PI_MAX_STEPS = int(os.environ.get("HOLOIO_PI_MAX_STEPS", "8"))
+PI_STOP_IDLE = os.environ.get("HOLOIO_PI_STOP_IDLE", "1").strip().lower() not in ("0", "false", "no")
 PI_STATE_PATH = STATE_DIR / "pi_state.json"
 PI_COGNITION_RE = re.compile(
     r"(?:google\.[a-z.]+/search|bing\.com/search|duckduckgo\.com|search\.brave\.com|/search\?[^\n]*q=|search\?q=)"
@@ -1071,7 +1072,8 @@ class UserlandAgent:
             except Exception:
                 pass
 
-        def pi_stop(reason: str, detail: str = "") -> int:
+        def pi_stop(reason: str, detail: str = "") -> int | None:
+            nonlocal pi_goal, pi_verb, pi_steps, stdin_open
             payload = {
                 "schema": "holoio/userland-pi/1",
                 "reason": reason,
@@ -1090,7 +1092,33 @@ class UserlandAgent:
             except Exception:
                 pass
             print(f"HOLOIO_USERLAND_PI_STOP reason={reason} goal={pi_goal or '-'} steps={pi_steps}/{PI_MAX_STEPS}", flush=True)
-            return 0
+            if not PI_STOP_IDLE:
+                return 0
+            # Stopping the planner must NOT power off the box: init treats rc=0 as a clean poweroff.
+            # Idle visibly with the machine up; /new resets the PI loop, /exit powers off.
+            print("HOLOIO_USERLAND_PI_IDLE staying_up=1; type /new to reset PI or /exit to poweroff", flush=True)
+            while True:
+                try:
+                    r, _, _ = select.select([sys.stdin], [], [], 1.0)
+                    if r:
+                        line = sys.stdin.readline()
+                        if line == "":
+                            stdin_open = False
+                            time.sleep(3600)
+                            continue
+                        text = line.strip()
+                        if text in ("/exit", "/quit"):
+                            print("HOLOIO_USERLAND_EXIT command", flush=True)
+                            return 0
+                        if text:
+                            pi_goal = None
+                            pi_verb = None
+                            pi_steps = 0
+                            pi_save("ready")
+                            emit("HOLOIO_USERLAND_PI_RESET", {"text": text[:200], "ts": int(time.time())})
+                            return None
+                except Exception:
+                    time.sleep(3600)
 
         if self.hw.get("online") or ALLOW_NET:
             try:
@@ -1109,7 +1137,10 @@ class UserlandAgent:
                 except Exception:
                     pass
             if pi_steps >= PI_MAX_STEPS:
-                return pi_stop("max_steps", f"{pi_steps}/{PI_MAX_STEPS}")
+                rc = pi_stop("max_steps", f"{pi_steps}/{PI_MAX_STEPS}")
+                if rc is not None:
+                    return rc
+                continue
             prompt = None
             source = "pi_loop"
             turn_temperature = 0.0
@@ -1137,16 +1168,25 @@ class UserlandAgent:
                 prompt = pi_build_prompt(pi_goal, pi_verb, pi_steps, PI_MAX_STEPS, status, tail)
                 _, pre_ctx = prepare_prompt(prompt, max_new=MAX_NEW)
                 if pre_ctx.get("compacted"):
-                    return pi_stop("compacted", f"prompt {pre_ctx.get('orig_chars')}->{pre_ctx.get('sent_chars')} chars")
+                    rc = pi_stop("compacted", f"prompt {pre_ctx.get('orig_chars')}->{pre_ctx.get('sent_chars')} chars")
+                    if rc is not None:
+                        return rc
+                    continue
             try:
                 rec = self.do_turn(prompt, source=source, temperature=turn_temperature, seed=turn_seed, max_blocks=1)
             except Exception as e:
-                return pi_stop("model_failed", f"{type(e).__name__}: {e}"[-240:])
+                rc = pi_stop("model_failed", f"{type(e).__name__}: {e}"[-240:])
+                if rc is not None:
+                    return rc
+                continue
             out = str(rec.get("output", ""))
             tools = rec.get("tool_calls") or []
             ctx = rec.get("context") or {}
             if ctx.get("compacted"):
-                return pi_stop("compacted", f"turn compacted {ctx.get('orig_chars')}->{ctx.get('sent_chars')} chars")
+                rc = pi_stop("compacted", f"turn compacted {ctx.get('orig_chars')}->{ctx.get('sent_chars')} chars")
+                if rc is not None:
+                    return rc
+                continue
             blocks = [m.group(1).strip() for m in TOOL_RE.finditer(out) if m.group(1).strip()]
             prose = TOOL_RE.sub("", out)
             prose_no_goal_stop = re.sub(r"(?im)^\s*(?:GOAL|PI_GOAL|STOP|PI_STOP)\s*:.*$", "", prose)
@@ -1154,14 +1194,23 @@ class UserlandAgent:
             m_stop = PI_STOP_RE.search(out)
             if source != "boot_task":
                 if pi_is_question(prose_no_goal_stop):
-                    return pi_stop("question_not_action", out[:240])
+                    rc = pi_stop("question_not_action", out[:240])
+                    if rc is not None:
+                        return rc
+                    continue
                 if m_goal:
                     new_goal, gerr = pi_parse_goal(m_goal.group(1))
                     if not new_goal:
-                        return pi_stop("invalid_goal", f"{gerr}: {m_goal.group(1)[:120]}")
+                        rc = pi_stop("invalid_goal", f"{gerr}: {m_goal.group(1)[:120]}")
+                        if rc is not None:
+                            return rc
+                        continue
                     if new_goal == "EXIT":
                         pi_goal, pi_verb = "EXIT", "EXIT"
-                        return pi_stop("agent_exit", m_goal.group(1)[:160])
+                        rc = pi_stop("agent_exit", m_goal.group(1)[:160])
+                        if rc is not None:
+                            return rc
+                        continue
                     pi_goal = new_goal
                     pi_verb = new_goal.split(" ", 1)[0]
                     try:
@@ -1169,19 +1218,37 @@ class UserlandAgent:
                     except Exception:
                         pass
                 if m_stop and not blocks:
-                    return pi_stop("agent_stop", m_stop.group(1)[:200])
+                    rc = pi_stop("agent_stop", m_stop.group(1)[:200])
+                    if rc is not None:
+                        return rc
+                    continue
                 if not blocks:
-                    return pi_stop("question_not_action" if pi_is_question(out) else "no_action", out[:240])
+                    rc = pi_stop("question_not_action" if pi_is_question(out) else "no_action", out[:240])
+                    if rc is not None:
+                        return rc
+                    continue
                 if len(blocks) > 1:
-                    return pi_stop("multiple_actions", f"{len(blocks)} action blocks in one turn; one action per step")
+                    rc = pi_stop("multiple_actions", f"{len(blocks)} action blocks in one turn; one action per step")
+                    if rc is not None:
+                        return rc
+                    continue
                 if not pi_goal:
-                    return pi_stop("missing_goal", "first action requires `GOAL: <ONE VERB> <target>`")
+                    rc = pi_stop("missing_goal", "first action requires `GOAL: <ONE VERB> <target>`")
+                    if rc is not None:
+                        return rc
+                    continue
                 for t in tools:
                     sb = str(t.get("sandbox") or "")
                     if sb == "blocked_cognition":
-                        return pi_stop("curl_cognition", str(t.get("output") or "")[:200])
+                        rc = pi_stop("curl_cognition", str(t.get("output") or "")[:200])
+                        if rc is not None:
+                            return rc
+                        continue
                     if sb == "blocked":
-                        return pi_stop("paywall_blocked", str(t.get("output") or "")[:200])
+                        rc = pi_stop("paywall_blocked", str(t.get("output") or "")[:200])
+                        if rc is not None:
+                            return rc
+                        continue
                 if tools:
                     pi_steps += 1
                     pi_save("active")
@@ -1198,9 +1265,15 @@ class UserlandAgent:
                     })
                     for t in tools:
                         if pi_is_http_404(str(t.get("output") or "")):
-                            return pi_stop("http_404", f"step {pi_steps}: {str(t.get('cmd',''))[:120]} -> {str(t.get('output',''))[:160]}")
+                            rc = pi_stop("http_404", f"step {pi_steps}: {str(t.get('cmd',''))[:120]} -> {str(t.get('output',''))[:160]}")
+                            if rc is not None:
+                                return rc
+                            continue
                     if pi_steps >= PI_MAX_STEPS:
-                        return pi_stop("max_steps", f"executed {pi_steps}/{PI_MAX_STEPS} steps")
+                        rc = pi_stop("max_steps", f"executed {pi_steps}/{PI_MAX_STEPS} steps")
+                        if rc is not None:
+                            return rc
+                        continue
             if tools:
                 extra = " | ".join(f"$ {t.get('cmd')} => exit={t.get('exit')} {str(t.get('output',''))[:300]}" for t in tools[:2])
                 last_output = ("OUTPUT: " + out[:240] + "\nTOOL RESULTS: " + extra)[:1200]

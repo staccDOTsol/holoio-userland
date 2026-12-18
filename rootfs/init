@@ -121,6 +121,52 @@ if command -v dhcpcd >/dev/null 2>&1; then
   done
 fi
 
+# Automatic image update via the fixed GitHub release manifest. After this image is installed once,
+# future agent/initramfs updates do not require editing the boot menu: on boot it downloads the
+# manifest, compares /etc/holoio/image_version, verifies SHA256, writes the ESP image, and reboots.
+holoio_auto_update() {
+  grep -q 'holoio.oneshot=1' /proc/cmdline 2>/dev/null && return 0
+  [ "${HOLOIO_AUTO_UPDATE:-1}" = "0" ] && return 0
+  [ -f /etc/holoio/image_version ] || return 0
+  cur="$(cat /etc/holoio/image_version 2>/dev/null || true)"
+  [ -n "$cur" ] || return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  ip route 2>/dev/null | grep -q '^default' || return 0
+  mf_url="${HOLOIO_UPDATE_MANIFEST_URL:-https://github.com/staccDOTsol/holoio-userland/releases/download/edge/amd64-gpu-vulkan-9b-update.env}"
+  mf="$(curl -fsSL --connect-timeout 8 -m 20 "$mf_url" 2>/dev/null)" || return 0
+  new_ver="$(printf '%s\n' "$mf" | sed -n 's/^INIT_VERSION=//p' | head -1 | tr -d '\r')"
+  new_sha="$(printf '%s\n' "$mf" | sed -n 's/^INIT_SHA=//p' | head -1 | tr -d '\r')"
+  new_url="$(printf '%s\n' "$mf" | sed -n 's/^INIT_URL=//p' | head -1 | tr -d '\r')"
+  [ -n "$new_ver" ] && [ -n "$new_sha" ] && [ -n "$new_url" ] || return 0
+  [ "$new_ver" = "$cur" ] && return 0
+  echo "HOLOIO_AUTO_UPDATE_START current=$cur next=$new_ver"
+  ESP="$(blkid -L HOLOIO_ESP 2>/dev/null || true)"
+  [ -n "$ESP" ] || { echo "HOLOIO_AUTO_UPDATE_FAIL no_esp"; return 0; }
+  mkdir -p /mnt/esp /tmp/holoio-auto-update
+  mount "$ESP" /mnt/esp 2>/dev/null || { echo "HOLOIO_AUTO_UPDATE_FAIL mount_esp"; return 0; }
+  if curl -fsSL --retry 3 --connect-timeout 15 -m 1800 -o /tmp/holoio-auto-update/initramfs.cpio.gz "$new_url"; then
+    h="$(sha256sum /tmp/holoio-auto-update/initramfs.cpio.gz | cut -d' ' -f1)"
+    if [ "$h" = "$new_sha" ]; then
+      if cp /tmp/holoio-auto-update/initramfs.cpio.gz /mnt/esp/boot/initramfs.cpio.gz; then
+        sync 2>/dev/null || true
+        umount /mnt/esp 2>/dev/null || true
+        rm -f /tmp/holoio-auto-update/initramfs.cpio.gz
+        echo "HOLOIO_AUTO_UPDATE_DONE version=$new_ver sha=$new_sha; rebooting"
+        sleep 2
+        reboot -f
+        return 0
+      fi
+    else
+      echo "HOLOIO_AUTO_UPDATE_FAIL sha_mismatch got=$h want=$new_sha"
+    fi
+  else
+    echo "HOLOIO_AUTO_UPDATE_FAIL download"
+  fi
+  rm -f /tmp/holoio-auto-update/initramfs.cpio.gz 2>/dev/null || true
+  umount /mnt/esp 2>/dev/null || true
+}
+holoio_auto_update
+
 # Optional oneshot for E2E: kernel cmdline holoio.oneshot=1 or env HOLOIO_ONESHOT=1.
 if grep -q 'holoio.oneshot=1' /proc/cmdline 2>/dev/null; then
   export HOLOIO_ONESHOT=1
