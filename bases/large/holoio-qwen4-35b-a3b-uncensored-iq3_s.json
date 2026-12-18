@@ -1,0 +1,16 @@
+{
+  "base_id": "holoio-qwen4-35b-a3b-uncensored-iq3_s",
+  "base_name": "HoloIO Qwen4-35B-A3B Uncensored IQ3_S",
+  "model_file": "Qwen4-35B-A3B-Uncensored-AD-IQ3_S.gguf",
+  "model_url": "https://huggingface.co/staccs/Qwen4-35B-A3B-Uncensored-GGUF-Qwencoin/resolve/e7f646fa4669660ab44f929e15f59f3287aef63a/Qwen4-35B-A3B-Uncensored-AD-IQ3_S.gguf",
+  "model_sha256": "1c18a64d3ed618692cd98a254294b570e67575808a6ccba82ec774bde3cb96b5",
+  "model_size": 31088349472,
+  "quant": "IQ3_S",
+  "upstream_base": "Qwen/Qwen4-35B-A3B",
+  "abliterated_by": "AtomicChat",
+  "source_repo": "staccs/Qwen4-35B-A3B-Uncensored-GGUF-Qwencoin",
+  "source_revision": "e7f646fa4669660ab44f929e15f59f3287aef63a",
+  "license": "apache-2.0",
+  "abliterated": true,
+  "ci_tier": "large"
+}

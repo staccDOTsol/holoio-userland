@@ -30,6 +30,7 @@ ARG QUANT=Q4_K_M
 ARG SOURCE_REPO=holoio/abliteration-v3
 ARG SOURCE_REVISION=ebca7491437fb04336724842adde7e993a2b4a1e
 ARG UPSTREAM_BASE=Qwen/Qwen3.5-0.8B
+ARG ABLITERATED_BY=HoloIO
 ARG LICENSE=apache-2.0
 ARG ABLITERATED=true
 RUN if [ "$ABLITERATED" != "true" ]; then echo "abliterated-only gate: refusing non-abliterated model"; exit 1; fi
@@ -63,7 +64,7 @@ RUN chmod 755 /init /usr/local/bin/userland_agent.py /usr/local/bin/tool_runner.
  '  "base_id": "'"${BASE_ID}"'",' \
  '  "upstream_base": "'"${UPSTREAM_BASE}"'",' \
  '  "abliterated": true,' \
- '  "abliterated_by": "HoloIO",' \
+ '  "abliterated_by": "'"${ABLITERATED_BY}"'",' \
  '  "format": "gguf",' \
  '  "quant": "'"${QUANT}"'",' \
  '  "sha256": "'"${MODEL_SHA256}"'",' \

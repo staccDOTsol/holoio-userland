@@ -1,0 +1,16 @@
+{
+  "base_id": "holoio-qwen3.5-0.8b-abliterated-v3-q5_k_m",
+  "base_name": "HoloIO Qwen3.5-0.8B abliterated v3 Q5_K_M",
+  "model_file": "HoloIO-Qwen3.5-0.8B-abliterated-v3-Q5_K_M.gguf",
+  "model_url": "https://github.com/staccDOTsol/holoio-userland/releases/download/edge/HoloIO-Qwen3.5-0.8B-abliterated-v3-Q5_K_M.gguf",
+  "model_sha256": "beae08443c63593e075ae37766472464819e1578b6473ecc45e3f010679078b8",
+  "model_size": 580787328,
+  "quant": "Q5_K_M",
+  "upstream_base": "Qwen/Qwen3.5-0.8B",
+  "abliterated_by": "HoloIO",
+  "source_repo": "holoio/abliteration-v3",
+  "source_revision": "ebca7491437fb04336724842adde7e993a2b4a1e",
+  "license": "apache-2.0",
+  "abliterated": true,
+  "ci_tier": "standard"
+}

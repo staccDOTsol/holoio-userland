@@ -11,5 +11,6 @@
   "source_repo": "holoio/abliteration-v3",
   "source_revision": "ebca7491437fb04336724842adde7e993a2b4a1e",
   "license": "apache-2.0",
-  "abliterated": true
+  "abliterated": true,
+  "ci_tier": "standard"
 }

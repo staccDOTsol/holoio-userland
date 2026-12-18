@@ -1,0 +1,16 @@
+{
+  "base_id": "holoio-qwen3.5-9b-ablit-q8_0",
+  "base_name": "HoloIO Qwen3.5-9B Ablit Q8_0",
+  "model_file": "Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q8_0.gguf",
+  "model_url": "https://huggingface.co/staccs/Qwen3.5-9B-Ablit-Qwencoin-GGUF/resolve/5f46ed092af2c672945579c22abbbc89734fef4b/Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-MTP-Q8_0.gguf",
+  "model_sha256": "1830f3beffb43850143bf45ee6f9d637f82ca22ddd9e08e40be1399062be32a2",
+  "model_size": 10739611872,
+  "quant": "Q8_0",
+  "upstream_base": "Qwen/Qwen3.5-9B",
+  "abliterated_by": "DavidAU",
+  "source_repo": "staccs/Qwen3.5-9B-Ablit-Qwencoin-GGUF",
+  "source_revision": "5f46ed092af2c672945579c22abbbc89734fef4b",
+  "license": "apache-2.0",
+  "abliterated": true,
+  "ci_tier": "standard"
+}

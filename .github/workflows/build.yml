@@ -5,6 +5,13 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tiers:
+        description: "Base tiers to build (large needs a self-hosted large-disk runner)"
+        required: false
+        default: "standard"
+        type: choice
+        options: [standard, large, all]
 
 permissions:
   contents: write
@@ -18,23 +25,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: set
+        name: Explode N x N ISO matrix
         run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, glob
-          bases = [json.load(open(p)) for p in sorted(glob.glob('bases/*.json'))]
-          archs = [
-              {"runner": "ubuntu-24.04", "iso_arch": "amd64", "platform": "linux/amd64"},
-              {"runner": "ubuntu-24.04-arm", "iso_arch": "arm64", "platform": "linux/arm64"},
-          ]
-          jobs = []
-          for b in bases:
-              assert b.get("abliterated") is True, f"{b.get('base_id')}: abliterated-only gate failed"
-              for a in archs:
-                  j = {**b, **a}
-                  j["artifact"] = f"userland-{b['base_id']}-{a['iso_arch']}"
-                  jobs.append(j)
-          print("matrix=" + json.dumps(jobs, separators=(",", ":")))
-          PY
+          TIERS="${{ github.event.inputs.tiers || 'standard' }}"
+          python3 scripts/explode_matrix.py --tiers "$TIERS" --format actions >> "$GITHUB_OUTPUT"
+          python3 scripts/explode_matrix.py --tiers "$TIERS" --format summary | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: prepare
@@ -67,6 +62,8 @@ jobs:
           SOURCE_REVISION: ${{ matrix.job.source_revision }}
           LICENSE: ${{ matrix.job.license }}
           ABLITERATED: ${{ matrix.job.abliterated }}
+          ABLITERATED_BY: ${{ matrix.job.abliterated_by }}
+          UPSTREAM_BASE: ${{ matrix.job.upstream_base }}
         run: |
           python3 - <<'PY'
           import json, os
@@ -81,6 +78,8 @@ jobs:
               "source_revision": os.environ["SOURCE_REVISION"],
               "license": os.environ["LICENSE"],
               "abliterated": os.environ["ABLITERATED"].lower() == "true",
+              "abliterated_by": os.environ["ABLITERATED_BY"],
+              "upstream_base": os.environ["UPSTREAM_BASE"],
           }
           assert d["abliterated"] is True, "abliterated-only gate failed"
           json.dump(d, open("base.json", "w"), indent=2)
@@ -90,58 +89,31 @@ jobs:
           BASE_JSON: base.json
           OUT: dist
         run: bash scripts/ci_build_artifacts.sh
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.job.artifact }}
-          path: |
-            dist/holoio-userland-*.iso
-            dist/initramfs-holoio-userland.cpio.gz
-            dist/vmlinuz-virt
-            dist/rootfs.tar.gz
-            dist/model.json
-            dist/SHA256SUMS
-            dist/e2e_container.json
-            dist/e2e_container_serial.log
-            dist/receipt_verify.json
-
-  publish:
-    needs: [prepare, build]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: userland-*
-          path: artifacts
-      - name: Assemble release assets
+      - name: Stage release assets (split > 1.9 GB)
         run: |
-          mkdir -p release
-          for d in artifacts/userland-*; do
-            [ -d "$d" ] || continue
-            arch="${d##*-}"
-            for f in "$d"/*; do
-              b="$(basename "$f")"
-              case "$b" in
-                holoio-userland-*.iso) cp "$f" "release/$b" ;;
-                SHA256SUMS) cp "$f" "release/${arch}-SHA256SUMS" ;;
-                *) cp "$f" "release/${arch}-${b}" ;;
-              esac
-            done
-          done
-          (cd release && sha256sum * > SHA256SUMS.release)
-          ls -lh release
+          python3 scripts/publish_release_assets.py \
+            --out dist --stage release \
+            --base-id "${{ matrix.job.base_id }}" \
+            --arch "${{ matrix.job.iso_arch }}" \
+            --iso-name "${{ matrix.job.iso_name }}" \
+            --report "release-${ISO_ARCH}-${BASE_ID}-assets.json"
+          echo "STAGED base=${BASE_ID} arch=${ISO_ARCH}" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          BASE_ID: ${{ matrix.job.base_id }}
+          ISO_ARCH: ${{ matrix.job.iso_arch }}
       - name: Publish release (edge on main, versioned on tag)
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_ID: ${{ matrix.job.base_id }}
+          ISO_ARCH: ${{ matrix.job.iso_arch }}
         run: |
+          set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "HoloIO Userland $TAG" --notes "HoloIO Userland bootable abliterated-only AI OS $TAG. Built from ${GITHUB_SHA}." --latest
-            gh release upload "$TAG" release/* --clobber
           else
             TAG="edge"
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "HoloIO Userland edge" --notes "Rolling build from main ${GITHUB_SHA}. Rebuilt on every push."
-            gh release upload "$TAG" release/* --clobber
           fi
-          gh release view "$TAG" --json tagName,url,assets --jq '{tagName,url,assets:[.assets[].name]}'
+          gh release upload "$TAG" release/* --clobber
+          echo "PUBLISHED $TAG base=${BASE_ID} arch=${ISO_ARCH}" >> "$GITHUB_STEP_SUMMARY"
