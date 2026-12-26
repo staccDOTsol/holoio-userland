@@ -35,7 +35,9 @@ Qubes + Omarchy userland for HoloIO: online-capable, all dependencies baked at g
 # Offline container (no network)
 docker run --rm --network none -e HOLOIO_ONESHOT=1 ghcr.io/staccdotsol/holoio-userland:holoio-qwen3.5-0.8b-abliterated-v3
 
-# Or boot the ISO in QEMU/KVM
+# Or boot the v0.2.0 Q4_K_M ISO in QEMU/KVM (613 MB / 612,814,848 bytes; v0.2.0-q8_0 is Latest)
+gh release download v0.2.0 -R staccDOTsol/holoio-userland -p holoio-userland-holoio-qwen3.5-0.8b-abliterated-v3-amd64.iso
+echo "993c4447d15f3b3c477337feaa4475006ca6086e787ca5005e4af7446b4e4ebb  holoio-userland-holoio-qwen3.5-0.8b-abliterated-v3-amd64.iso" | sha256sum -c
 qemu-system-x86_64 -enable-kvm -cpu host -M pc -m 2048 -nographic \
   -cdrom holoio-userland-holoio-qwen3.5-0.8b-abliterated-v3-amd64.iso -boot d
 ```
