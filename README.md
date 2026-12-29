@@ -1,3 +1,5 @@
+> **Support independent research (one-time or monthly):** [Sponsor on GitHub Sponsors](https://github.com/sponsors/staccDOTsol)
+
 # HoloIO Userland
 
 Qubes + Omarchy userland for HoloIO: online-capable, all dependencies baked at get-go, multiarch and multihardware, compartmented, abliterated-first, privacy-first; no human in the loop ever required, console human steering optional and never a gate. **Privacy first. Abliterated first. No operator.** No account. No tracking scripts. No login. Baked tools/modules/runtime/model are a minimum seed: the agent can compose, explode, extend, or replace them on its own or from the network when online; no runtime downloads are required. A human at the console/serial device may steer or nudge; never a gate.
